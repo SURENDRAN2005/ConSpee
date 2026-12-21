@@ -33,7 +33,21 @@ try {
   const photos = main.locator('.heroPhoto, .tilelink img')
   assert.equal(await photos.count(), 5)
   await photos.evaluateAll(images => Promise.all(images.map(image => image.decode())))
-  await fits()
+  for (const [width, height] of [[320, 800], [954, 1820], [1366, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height })
+    await fits()
+    const cards = await main.locator('.tile').evaluateAll(items => items.map(item => {
+      const image = item.querySelector('img')
+      const listen = item.querySelector('.listen').getBoundingClientRect()
+      const box = image.getBoundingClientRect()
+      return {
+        wide: image.naturalWidth === image.naturalHeight * 2,
+        buttonInCorner: listen.left > box.left + box.width * 0.7 && listen.bottom <= box.bottom,
+      }
+    }))
+    assert.equal(cards.length, 4)
+    assert.ok(cards.every(card => card.wide && card.buttonInCorner), 'Card art at ' + width)
+  }
   const weights = page.waitForResponse(r => r.url().endsWith('questions.f16') && r.ok())
   await click(/Practice rooms/)
   await weights

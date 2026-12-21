@@ -32,7 +32,7 @@ const esc = (x) =>
   )
 const ico = (k) =>
   k ? `<svg class="ico" aria-hidden="true" viewBox="0 0 24 24">${paths[k] || ''}</svg>` : ''
-const art = (n) => `<img class="art" src="${activityPhotos[n]}" alt="" width="768" height="512">`
+const art = (n) => `<img class="art" src="${activityPhotos[n]}" alt="" width="896" height="448">`
 const button = (label, icon, run, kind = '', detail = '') => ({ label, icon, run, kind, detail })
 const fresh = () => ({
   log: [],
@@ -402,14 +402,28 @@ function dashboard() {
       button('Settings', 'Settings', to('settings')),
     ],
   }
-  return `<section class="hero">
- <img class="heroPhoto" src="./images/studio.webp" alt="" width="1672" height="941" fetchpriority="high">
- <div class="heroCopy"><h1>Speak at your <br><em>own pace.</em></h1>
+  return `<div class="dashboard"><section class="hero">
+ <img class="heroPhoto" src="./images/studio.webp" alt="" width="1774" height="887" fetchpriority="high">
+ <svg class="heroWaves" viewBox="0 0 880 200" preserveAspectRatio="none" aria-hidden="true">
+   <defs>
+     <linearGradient id="waveBlue" x2="0" y2="1">
+       <stop stop-color="#79c6ff" stop-opacity=".57"/>
+       <stop offset="1" stop-color="#97a7ff" stop-opacity=".09"/>
+     </linearGradient>
+     <linearGradient id="waveViolet" x2="0" y2="1">
+       <stop stop-color="#747bff" stop-opacity=".42"/>
+       <stop offset="1" stop-color="#9aa4ff" stop-opacity=".15"/>
+     </linearGradient>
+   </defs>
+   <path fill="url(#waveBlue)" d="M0 36C131 57 131 187 289 200H0ZM880 3C730 24 727 178 585 200H880Z"/>
+   <path fill="url(#waveViolet)" d="M0 66C154 66 118 186 290 200H0ZM880 123C793 111 756 175 670 200H880Z"/>
+ </svg>
+ <div class="heroCopy"><h1>Speak at your <em>own pace.</em></h1>
  <p>Build speaking confidence with gentle, guided practice.</p>
  <div class="cta">${btn(button('Start practice', 'Play', quick, 'primary'))}${btn(hear(), 'glass')}</div></div>
  </section>
  <section class="explore"><h2>Explore ConSpee</h2>
- <div class="tiles">${options.map((a, i) => `<article class="tile t${i}"><button class="tilelink" data-a="${actions.push(a) - 1}">${art(i)}<strong>${a.label}</strong><span>${a.detail}</span></button>${btn(button('Hear ' + a.label, 'Volume2', () => read(a.label + '. ' + a.detail + '.', document.querySelector('.t' + i + ' .listen')), 'solo listen'))}</article>`).join('')}</div></section>`
+ <div class="tiles">${options.map((a, i) => `<article class="tile t${i}"><button class="tilelink" data-a="${actions.push(a) - 1}">${art(i)}<strong>${a.label}</strong><span>${a.detail}</span></button>${btn(button('Hear ' + a.label, 'Volume2', () => read(a.label + '. ' + a.detail + '.', document.querySelector('.t' + i + ' .listen')), 'solo listen'))}</article>`).join('')}</div></section></div>`
 }
 function render(focus = false) {
   if (page === 'session' && mode !== 'room') {

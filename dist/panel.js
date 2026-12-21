@@ -132,19 +132,20 @@ export class Panel {
     const color = primary && !hit ? 'white' : ink
     const photo = this.photos[photoIndex]
     const size = h - 20
+    const thumbWidth = Math.round(size * 1.4)
     if (photo?.naturalWidth) {
-      const side = Math.min(photo.naturalWidth, photo.naturalHeight)
+      const cropWidth = Math.min(photo.naturalWidth, photo.naturalHeight * 1.4)
       this.c.save()
       this.c.beginPath()
-      this.c.roundRect(x + 10, y + 10, size, size, 16)
+      this.c.roundRect(x + 10, y + 10, thumbWidth, size, 16)
       this.c.clip()
       this.c.drawImage(
-        photo, (photo.naturalWidth - side) / 2, (photo.naturalHeight - side) / 2, side, side,
-        x + 10, y + 10, size, size,
+        photo, (photo.naturalWidth - cropWidth) / 2, 0, cropWidth, photo.naturalHeight,
+        x + 10, y + 10, thumbWidth, size,
       )
       this.c.restore()
     }
-    const width = w - (photo ? h : 0)
+    const width = w - (photo ? thumbWidth + 20 : 0)
     const cx = x + w - width / 2
     this.text(label, cx, y + h / 2 - (detail ? 16 : 0), h > 99 ? 37 : 32, color, 750, width - 30)
     if (detail) this.text(detail, cx, y + h / 2 + 27, 27, color, 500, width - 26)

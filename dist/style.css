@@ -1122,7 +1122,8 @@ h2 {
   font-weight: 700;
   color: #3d4575;
 }
-.field input {
+.field input,
+.field select {
   width: 100%;
   box-sizing: border-box;
   padding: 13px 15px;
@@ -1133,6 +1134,11 @@ h2 {
   font-size: max(1rem, 16px);
   color: inherit;
   outline: none;
+}
+.field input[type='range'] {
+  padding: 6px 0;
+  background: transparent;
+  border: none;
 }
 .field input:focus {
   border-color: var(--accent);

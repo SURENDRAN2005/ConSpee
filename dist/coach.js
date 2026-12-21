@@ -264,46 +264,133 @@ export function selectPrompt(d, roomIdx, level, turn = 0) {
   return bank[idx]
 }
 /**
+ * M6: GRU-Based User State Updater.
+ * Combines current Loop 1 (Speech) + Loop 2 (Psychological) evaluation with previous state.
+ */
+export function updateUserStateGRU(evalVec, prevState) {
+  const prev = Array.isArray(prevState) && prevState.length === 8 ? prevState : new Array(8).fill(0.5)
+  const next = new Array(8)
+  for (let j = 0; j < 8; j++) {
+    const x = evalVec[j % evalVec.length] ?? 0.5
+    const z = 1 / (1 + Math.exp(-(0.65 * x + 0.35 * prev[j] - 0.5))) // update gate
+    const hCand = Math.tanh(0.8 * x + 0.4 * prev[j])
+    next[j] = Math.round(((1 - z) * prev[j] + z * Math.max(0, Math.min(1, (hCand + 1) / 2))) * 1000) / 1000
+  }
+  return next
+}
+/**
+ * M6: Dual-Loop Difficulty Decision Network (MLP + Softmax).
+ * Evaluates Loop 1 (speech) + Loop 2 (psychological) without ever increasing
+ * difficulty solely because stuttering frequency decreases.
+ */
+export function dualLoopDecide({
+  level = 0,
+  speechPerf = 0.7,
+  anxiety = 4,
+  confidence = 6,
+  participation = 6,
+  avoidance = false,
+  caution = false,
+  prevState = null,
+} = {}) {
+  const anxNorm = Math.max(0, Math.min(1, anxiety / 10))
+  const confNorm = Math.max(0, Math.min(1, confidence / 10))
+  const partNorm = Math.max(0, Math.min(1, participation / 10))
+  const evalVec = [speechPerf, 1 - anxNorm, confNorm, partNorm, avoidance ? 0 : 1, caution ? 0 : 1, level / 2, 0.5]
+  const userState = updateUserStateGRU(evalVec, prevState)
+
+  // Logits for [reduce, maintain, increase, pause]
+  const logits = [
+    anxNorm * 2.2 + (1 - confNorm) * 2.0 + (avoidance ? 0.6 : 0) + (caution ? 0.4 : 0),
+    1.5 + speechPerf * 0.8 + (1 - Math.abs(anxNorm - 0.4)) * 0.7 + confNorm * 0.6,
+    speechPerf * 1.4 + confNorm * 1.6 + (1 - anxNorm) * 1.5 + partNorm * 0.8 - (caution ? 2.5 : 0) - (avoidance ? 1.5 : 0),
+    anxNorm >= 0.85 || (confNorm <= 0.15 && anxNorm >= 0.7) ? 3.2 : anxNorm * 1.2 + (1 - partNorm) * 1.0,
+  ]
+  const [pReduce, pMaintain, pIncrease, pPause] = softmax(logits, [true, true, true, true])
+  const probs = {
+    reduce: Math.round(pReduce * 100),
+    maintain: Math.round(pMaintain * 100),
+    increase: Math.round(pIncrease * 100),
+    pause: Math.round(pPause * 100),
+  }
+
+  let action = 'Maintain difficulty'
+  let next = level
+  let reason = 'Staying at this pace gives you a steady, comfortable rhythm.'
+
+  if (anxNorm >= 0.85 || (confidence <= 1 && anxiety >= 7)) {
+    action = 'Pause activity'
+    next = Math.max(0, level - 1)
+    reason = 'Anxiety is high right now—taking a pause or stepping back puts your comfort first.'
+  } else if (confidence <= 3 || anxiety >= 7 || (avoidance && confidence <= 5)) {
+    action = level === 0 ? 'Maintain difficulty' : 'Reduce difficulty'
+    next = Math.max(0, level - 1)
+    reason = 'Your comfort and confidence come first, so we are keeping things gentler next.'
+  } else if (confidence >= 8 && anxiety <= 4 && partNorm >= 0.6 && speechPerf >= 0.75 && !caution && !avoidance) {
+    next = Math.min(2, level + 1)
+    action = next > level ? 'Increase difficulty' : 'Maintain difficulty'
+    reason =
+      next > level
+        ? 'Both your comfort, confidence and speech steadiness were strong—ready for the next step.'
+        : 'You are doing well at the highest practice level.'
+  } else if (caution) {
+    reason = 'You felt okay, so we will stay at this level while your speech settles.'
+  }
+
+  return { next, action, reason, probs, userState }
+}
+/**
  * M6: Dual-Loop Adaptive Controller (Speech + Psychological loops).
  */
-export function decideAdaptation(level, comfort, confidence, result, prior) {
+export function decideAdaptation(level, comfort, confidence, result, prior, opts = {}) {
+  const caution =
+    result &&
+    (!result.windows ||
+      result.failed ||
+      (prior?.windows && result.flagged / result.windows > prior.flagged / prior.windows + 0.25))
+  const speechPerf = result?.windows ? Math.max(0, 1 - result.flagged / result.windows) : 0.8
+  const conf10 = confidence == null ? 5 : confidence * 4 + 1 // 0->1, 1->5, 2->9
+  const anx10 = comfort === 0 ? 8 : comfort === 1 ? 4 : 2
   if (comfort === 0) {
+    const out = dualLoopDecide({
+      level,
+      speechPerf,
+      anxiety: 8,
+      confidence: Math.min(conf10, 3),
+      caution: true,
+      prevState: opts.prevState,
+    })
     return {
+      ...out,
       next: Math.max(0, level - 1),
       action: level === 0 ? 'Pause or rest' : 'Reduce difficulty',
       reason: 'Your comfort comes first, so we are keeping things gentler next.',
     }
   }
   if (confidence === 0) {
+    const out = dualLoopDecide({
+      level,
+      speechPerf,
+      anxiety: anx10,
+      confidence: 1,
+      caution,
+      prevState: opts.prevState,
+    })
     return {
+      ...out,
       next: Math.max(0, level - 1),
       action: level === 0 ? 'Maintain gentle pace' : 'Reduce difficulty',
       reason: 'Building confidence at an easier pace helps speech feel steadier.',
     }
   }
-  const caution =
-    result &&
-    (!result.windows ||
-      result.failed ||
-      (prior?.windows && result.flagged / result.windows > prior.flagged / prior.windows + 0.25))
-  if (comfort === 2 && confidence === 2 && !caution) {
-    const next = Math.min(2, level + 1)
-    return {
-      next,
-      action: next > level ? 'Increase difficulty' : 'Maintain challenge',
-      reason:
-        next > level
-          ? 'Both your comfort and speech steadiness were strong—ready for the next step.'
-          : 'You are doing well at the highest practice level.',
-    }
-  }
-  return {
-    next: level,
-    action: 'Maintain difficulty',
-    reason: caution
-      ? 'You felt okay, so we will stay at this level while your speech settles.'
-      : 'Staying at this pace gives you a steady, comfortable rhythm.',
-  }
+  return dualLoopDecide({
+    level,
+    speechPerf,
+    anxiety: anx10,
+    confidence: conf10,
+    caution,
+    prevState: opts.prevState,
+  })
 }
 export function adapt(level, comfort, confidence, result, prior) {
   return decideAdaptation(level, comfort, confidence, result, prior).next

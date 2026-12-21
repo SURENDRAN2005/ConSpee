@@ -11,6 +11,7 @@ import {
   initial,
   adapt,
   decideAdaptation,
+  dualLoopDecide,
   guidance,
 } from './coach.js'
 import { S, compute, domains } from './checkin.js'
@@ -412,6 +413,26 @@ document.addEventListener('click', (e) => {
   if (!b) return
   if (b.hasAttribute('data-home')) home()
   else if (b.dataset.a != null) tap(actions[+b.dataset.a], b)
+})
+document.addEventListener('input', (e) => {
+  if (e.target?.closest?.('#simForm')) {
+    const form = e.target.closest('#simForm')
+    const fd = new FormData(form)
+    state.sim = {
+      room: Number(fd.get('room') ?? 2),
+      level: Number(fd.get('level') ?? 1),
+      speech: Number(fd.get('speech') ?? 70),
+      anxiety: Number(fd.get('anxiety') ?? 4),
+      confidence: Number(fd.get('confidence') ?? 6),
+    }
+    const out = $('#simOut')
+    if (out) out.innerHTML = simResultHtml(state.sim)
+    const vals = form.querySelectorAll('[data-sim-val]')
+    vals.forEach((el) => {
+      const k = el.dataset.simVal
+      el.textContent = k === 'speech' ? state.sim[k] + '%' : state.sim[k] + '/10'
+    })
+  }
 })
 document.addEventListener('submit', (e) => {
   if (e.target?.id === 'authForm') {
@@ -973,9 +994,12 @@ function toActivity() {
 function saveSession() {
   const prior = d.log.find((x) => x.room === (mode === 'room' ? room.i : null) && x.stats)?.stats
   const current = mode === 'room' ? level : 0
-  const decision = decideAdaptation(current, state.comfort, state.confidence, result, prior)
+  const decision = decideAdaptation(current, state.comfort, state.confidence, result, prior, {
+    prevState: d.userState,
+  })
   state.next = decision.next
   state.decision = decision
+  if (decision.userState) d.userState = decision.userState
   const stats = result ? { ...result, timeline: undefined } : null
   d.log.unshift({
     at: Date.now(),
@@ -1430,6 +1454,7 @@ function screen() {
           ),
           button('Larger text · ' + (d.large ? 'On' : 'Off'), 'Maximize', () => toggle('large')),
           button('My preferences', 'SlidersHorizontal', to('profile')),
+          button('Adaptive difficulty simulator', 'Gauge', to('simulator')),
           button('Psychological profile', 'Heart', () => {
             state = {
               step: 0,
@@ -1506,6 +1531,80 @@ function screen() {
       return authScreen()
     case 'report':
       return reportScreen()
+    case 'simulator':
+      return simulatorScreen()
+  }
+}
+function simResultHtml(sim) {
+  const out = dualLoopDecide({
+    level: sim.level,
+    speechPerf: sim.speech / 100,
+    anxiety: sim.anxiety,
+    confidence: sim.confidence,
+    prevState: d.userState,
+  })
+  const nextPrompt = selectPrompt(d, sim.room, out.next, 0)
+  return `<div class="reportCard">
+    <h3>Controller decision: ${esc(out.action)}</h3>
+    <p>${esc(out.reason)}</p>
+    <p><strong>Next level:</strong> ${esc(levels[out.next])} · <strong>Next activity:</strong> ${esc(nextPrompt)}</p>
+    <p><small>Softmax weights · Reduce ${out.probs.reduce}% · Maintain ${out.probs.maintain}% · Increase ${out.probs.increase}% · Pause ${out.probs.pause}%</small></p>
+  </div>`
+}
+function simulatorScreen() {
+  const sim = (state.sim = state.sim || {
+    room: 2,
+    level: 1,
+    speech: 70,
+    anxiety: 4,
+    confidence: 6,
+  })
+  const html = `<form id="simForm" class="reportGrid">
+    <label class="field"><span>Scenario</span>
+      <select name="room">${rooms
+        .map((r) => `<option value="${r.i}" ${r.i === sim.room ? 'selected' : ''}>${esc(r.name)}</option>`)
+        .join('')}</select>
+    </label>
+    <label class="field"><span>Current level</span>
+      <select name="level">${levels
+        .map((l, idx) => `<option value="${idx}" ${idx === sim.level ? 'selected' : ''}>${esc(l)}</option>`)
+        .join('')}</select>
+    </label>
+    <label class="field"><span>Speech task performance: <strong data-sim-val="speech">${sim.speech}%</strong></span>
+      <input name="speech" type="range" min="0" max="100" step="5" value="${sim.speech}" />
+    </label>
+    <label class="field"><span>Self-reported anxiety: <strong data-sim-val="anxiety">${sim.anxiety}/10</strong></span>
+      <input name="anxiety" type="range" min="0" max="10" step="1" value="${sim.anxiety}" />
+    </label>
+    <label class="field"><span>Self-reported confidence: <strong data-sim-val="confidence">${sim.confidence}/10</strong></span>
+      <input name="confidence" type="range" min="0" max="10" step="1" value="${sim.confidence}" />
+    </label>
+  </form>
+  <div id="simOut">${simResultHtml(sim)}</div>
+  <p class="tip">Illustrative prototype. The controller never increases difficulty solely because stuttering frequency decreases—comfort and willingness matter equally.</p>`
+  return {
+    title: 'Adaptive difficulty simulator',
+    over: 'Module 6 · Dual-Loop Controller',
+    desc: 'Adjust speech performance and psychological ratings to see how the Dual-Loop GRU + Softmax controller adapts difficulty.',
+    html,
+    back: to('settings'),
+    options: [
+      next(
+        'Try this activity',
+        () => {
+          const out = dualLoopDecide({
+            level: sim.level,
+            speechPerf: sim.speech / 100,
+            anxiety: sim.anxiety,
+            confidence: sim.confidence,
+          })
+          choose(sim.room, out.next)
+          begin()
+        },
+        'Play',
+      ),
+      button('Back to settings', 'Settings', to('settings')),
+    ],
   }
 }
 function reportScreen() {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createAppServer } from '../server/index.mjs'
-import { fuseUserState, rankRooms, selectPrompt, decideAdaptation } from '../dist/coach.js'
+import { fuseUserState, rankRooms, selectPrompt, decideAdaptation, dualLoopDecide } from '../dist/coach.js'
 import { summary } from '../dist/dsp.js'
 import { compute } from '../dist/checkin.js'
 import { analyse } from '../dist/audio.js'
@@ -210,5 +210,12 @@ console.log('Auth security and API routes OK')
     { flags: [true, false, false, false, false] },
   ])
   assert.ok('eventSeconds' in aOut && 'estSS' in aOut)
+
+  const sim = dualLoopDecide({ level: 1, speechPerf: 0.7, anxiety: 4, confidence: 6 })
+  assert.equal(sim.action, 'Maintain difficulty')
+  assert.equal(sim.next, 1)
+  assert.equal(sim.userState.length, 8)
+  const highAnx = dualLoopDecide({ level: 1, speechPerf: 0.95, anxiety: 9, confidence: 2 })
+  assert.notEqual(highAnx.action, 'Increase difficulty')
 }
 console.log('ANSIT-Net M1-M6 modules OK')

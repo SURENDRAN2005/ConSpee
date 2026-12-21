@@ -592,48 +592,115 @@ function check() {
   }
 }
 function finishCheck() {
-  const a = state.answers
+  const a = state.answers || {}
+  const ex = state.extra || {}
   if (a.goal != null) d.goal = a.goal
+  const scenarioKey = S[d.goal ?? 0]
+  const anxietyMap = ex.scenarioAnxiety != null ? { [scenarioKey]: ex.scenarioAnxiety } : {}
   const x = compute({
     stress: a.stress,
     avoidance: a.avoid,
     confidence: a.confidence == null ? null : a.confidence * 5,
-    items: state.items,
-    scenario: S[d.goal ?? 0],
-    anxiety: {},
+    participation: ex.participation ?? null,
+    impact: ex.impact ?? null,
+    items: state.items || {},
+    scenario: scenarioKey,
+    anxiety: anxietyMap,
   })
+  const aff = x.domains.affective?.mean
+  const beh = x.domains.behavioral?.mean
+  const cog = x.domains.cognitive?.mean
+  const bab =
+    aff != null || beh != null || cog != null
+      ? {
+          'SSC-ER': aff != null ? Math.round(aff * 25) : null,
+          'SSC-SD': ex.scenarioAnxiety != null ? Math.round(ex.scenarioAnxiety * 10) : null,
+          BCL: beh != null ? Math.round(beh * 25) : null,
+          BigCAT: cog != null ? Math.round(cog * 25) : null,
+        }
+      : null
   d.check = {
     ...a,
     domains: x.domains,
-    gentle: !!x.suggestion.level || Object.values(x.domains).some((v) => v.mean >= 3),
+    ratings: x.ratings,
+    scenario_anxiety: x.scenario_anxiety,
+    bab,
+    gentle:
+      !!x.suggestion.level ||
+      Object.values(x.domains).some((v) => v.mean >= 3) ||
+      (ex.scenarioAnxiety ?? 0) >= 7,
     date: Date.now(),
   }
   save()
   go('checked')
 }
 function reflect() {
-  const list = Object.values(domains).flat(),
-    [k, title] = list[state.item]
-  const advance = (i) => {
-    state.items[k] = i
-    if (++state.item === list.length) {
+  state.items = state.items || {}
+  state.extra = state.extra || {}
+  state.answers = state.answers || {}
+  const domList = Object.values(domains).flat()
+  const extraSteps = [
+    [
+      'participation',
+      'How willing are you to take part in speaking?',
+      ['Not willing', 'A little willing', 'Willing', 'Very willing'],
+      [0, 3, 7, 10],
+    ],
+    [
+      'scenarioAnxiety',
+      'How anxious do you feel about ' + rooms[d.goal ?? 0].name.toLowerCase() + '?',
+      ['Calm', 'A little nervous', 'Moderately anxious', 'Very anxious'],
+      [1, 4, 7, 9],
+    ],
+    [
+      'impact',
+      'How much has speaking affected your daily communication?',
+      ['Not at all', 'A little', 'Moderately', 'A great deal'],
+      [0, 3, 6, 10],
+    ],
+  ]
+  const totalSteps = domList.length + extraSteps.length
+  const step = state.item || 0
+  const advance = (val, isExtraKey) => {
+    if (isExtraKey) state.extra[isExtraKey] = val
+    else state.items[domList[step][0]] = val
+    state.item = step + 1
+    if (state.item >= totalSteps) {
       state.extended = true
       finishCheck()
     } else render(true)
   }
+  if (step < domList.length) {
+    const [k, title] = domList[step]
+    const tag = step < 3 ? 'Affective' : step < 6 ? 'Behavioral' : 'Cognitive'
+    return {
+      title,
+      over: `Psychological profile (${tag}) · ${step + 1} of ${totalSteps}`,
+      desc: 'How often did this happen in the past week?',
+      back: () => {
+        if (step) {
+          state.item--
+          render(true)
+        } else go('checked')
+      },
+      options: [
+        ...options(['Never', 'Rarely', 'Sometimes', 'Often', 'Always'], (i) => advance(i, null)),
+        button('Skip', null, () => advance(null, null)),
+      ],
+    }
+  }
+  const [ek, title, labels, vals] = extraSteps[step - domList.length]
   return {
     title,
-    over: 'This past week · ' + (state.item + 1) + ' of 9',
-    desc: 'How often did this happen?',
+    over: `Psychological profile · ${step + 1} of ${totalSteps}`,
+    desc: 'Helps personalise scenario anxiety, participation and support.',
     back: () => {
-      if (state.item) {
-        state.item--
-        render(true)
-      } else go('checked')
+      state.item--
+      render(true)
     },
     options: [
-      ...options(['Never', 'Rarely', 'Sometimes', 'Often', 'Always'], advance),
-      button('Skip', null, () => advance(null)),
+      ...options(labels, (i) => advance(vals[i], ek)),
+      button('Skip', null, () => advance(null, ek)),
     ],
   }
 }
@@ -1132,21 +1199,30 @@ function screen() {
       const vals = Object.values(a.domains)
         .map(
           (x, j) =>
-            ['Feelings', 'Actions', 'Thoughts'][j] +
+            ['Affective', 'Behavioral', 'Cognitive'][j] +
             ': ' +
             (x.mean == null ? 'skipped' : x.mean + ' / 4'),
         )
         .join(' · ')
+      const extraBits = []
+      if (a.ratings?.participation != null) extraBits.push('Participation: ' + a.ratings.participation + '/10')
+      const scenAnx = a.scenario_anxiety?.[S[d.goal ?? 0]]
+      if (scenAnx != null) extraBits.push('Scenario anxiety: ' + scenAnx + '/10')
+      if (a.ratings?.impact != null) extraBits.push('Impact: ' + a.ratings.impact + '/10')
+      const profileHtml = state.extended
+        ? '<p class="tip">Psychological profile<br>' +
+          vals +
+          (extraBits.length ? '<br>' + extraBits.join(' · ') : '') +
+          '</p>'
+        : ''
       return {
         title: 'Thanks for checking in',
         over: 'Your choice',
         desc,
         artwork: 0,
         back: home,
-        html: state.extended
-          ? '<p class="tip">How often you noticed each experience<br>' + vals + '</p>'
-          : '',
-        xrText: desc + (state.extended ? ' ' + vals : ''),
+        html: profileHtml,
+        xrText: desc + (state.extended ? ' ' + vals + ' ' + extraBits.join(' ') : ''),
         options: [
           next(
             'Try ' + rooms[i].name,
@@ -1326,6 +1402,21 @@ function screen() {
           ),
           button('Larger text · ' + (d.large ? 'On' : 'Off'), 'Maximize', () => toggle('large')),
           button('My preferences', 'SlidersHorizontal', to('profile')),
+          button('Psychological profile', 'Heart', () => {
+            state = {
+              step: 0,
+              item: 0,
+              answers: {
+                goal: d.goal ?? null,
+                stress: d.check?.stress ?? null,
+                avoid: d.check?.avoid ?? null,
+                confidence: d.check?.confidence ?? null,
+              },
+              items: {},
+              extra: {},
+            }
+            go('reflect')
+          }),
           button('Speaking tips', 'HeartHandshake', to('tips')),
           button('Install & offline', 'Download', to('install')),
           button('Privacy & speech model', 'ShieldCheck', to('privacy')),
@@ -1420,9 +1511,31 @@ function reportScreen() {
     })
     .filter(Boolean)
     .join('')
-  const psychSummary = d.check
-    ? `Latest check-in: ${d.check.stress ? 'Felt stressed' : 'Felt steady'} · ${d.check.avoid ? 'Some avoidance' : 'Low avoidance'} · Comfort: ${comfortWords[d.check.comfort ?? 1]} · Confidence: ${confidenceWords[d.check.confidence ?? 1]}`
-    : 'No check-in recorded yet.'
+  const domText = d.check?.domains
+    ? ['affective', 'behavioral', 'cognitive']
+        .map((k, idx) => {
+          const m = d.check.domains[k]?.mean
+          return m != null ? ['Affective', 'Behavioral', 'Cognitive'][idx] + ': ' + m + '/4' : null
+        })
+        .filter(Boolean)
+        .join(' · ')
+    : ''
+  const scenKey = S[d.goal ?? 0]
+  const scenAnx = d.check?.scenario_anxiety?.[scenKey]
+  const psychParts = d.check
+    ? [
+        d.check.stress ? 'Felt nervous' : 'Felt steady',
+        d.check.avoid ? 'Some avoidance' : 'Low avoidance',
+        'Confidence: ' + confidenceWords[d.check.confidence ?? 1],
+        d.check.ratings?.participation != null
+          ? 'Participation: ' + d.check.ratings.participation + '/10'
+          : null,
+        scenAnx != null ? 'Scenario anxiety: ' + scenAnx + '/10' : null,
+        d.check.ratings?.impact != null ? 'Impact: ' + d.check.ratings.impact + '/10' : null,
+        domText || null,
+      ].filter(Boolean)
+    : []
+  const psychSummary = psychParts.length ? psychParts.join(' · ') : 'No check-in recorded yet.'
   const html = `<div class="reportGrid">
     <div class="reportCard"><h3>Speech history</h3><p>${n} saved ${n === 1 ? 'session' : 'sessions'} · ${totalSec}s recorded${avgFlagged != null ? ` · ${avgFlagged}% avg flagged clips` : ''}${avgPace ? ` · ~${avgPace} syllables/min` : ''}</p></div>
     <div class="reportCard"><h3>Psychological progress</h3><p>${esc(psychSummary)}${avgConf != null ? ` · Overall session confidence: ${avgConf}%` : ''}</p></div>

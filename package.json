@@ -1,0 +1,14 @@
+{
+  "name": "conspee",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "scripts": {
+    "start": "node server/index.mjs",
+    "test": "node tests/smoke.mjs && node tests/auth.test.mjs",
+    "cache": "node build/cache.mjs"
+  },
+  "dependencies": {
+    "mongodb": "^7.10.1"
+  }
+}

@@ -1,0 +1,316 @@
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { closeDb, getDb, getDbStatus, loadEnvFile } from './db.mjs'
+import {
+  freshUserData,
+  hashPassword,
+  hashToken,
+  newSessionToken,
+  normalizeEmail,
+  sanitizeUserData,
+  verifyPassword,
+} from './security.mjs'
+
+const SESSION_COOKIE = 'conspee_session'
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
+const MAX_BODY_BYTES = 1024 * 1024
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.wasm': 'application/wasm',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.bin': 'application/octet-stream',
+  '.f16': 'application/octet-stream',
+  '.txt': 'text/plain; charset=utf-8',
+}
+
+function sendJson(res, status, payload, headers = {}) {
+  const body = JSON.stringify(payload)
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...headers,
+  })
+  res.end(body)
+}
+
+function parseCookies(req) {
+  const header = req.headers.cookie || ''
+  const out = {}
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=')
+    if (eq <= 0) continue
+    const k = part.slice(0, eq).trim()
+    const v = part.slice(eq + 1).trim()
+    try {
+      out[k] = decodeURIComponent(v)
+    } catch {
+      out[k] = v
+    }
+  }
+  return out
+}
+
+function sessionCookieHeader(token, maxAgeSeconds) {
+  const parts = [
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+    `Max-Age=${maxAgeSeconds}`,
+  ]
+  if (process.env.NODE_ENV === 'production') parts.push('Secure')
+  return parts.join('; ')
+}
+
+async function readJsonBody(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > MAX_BODY_BYTES) {
+      throw Object.assign(new Error('Request body too large.'), { status: 413 })
+    }
+    chunks.push(chunk)
+  }
+  if (chunks.length === 0) return {}
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw Object.assign(new Error('Invalid JSON request body.'), { status: 400 })
+  }
+}
+
+async function getAuthenticatedSession(req, db) {
+  const token = parseCookies(req)[SESSION_COOKIE]
+  if (!token) return null
+  const tokenHash = hashToken(token)
+  const session = await db.collection('sessions').findOne({
+    _id: tokenHash,
+    expiresAt: { $gt: new Date() },
+  })
+  if (!session) return null
+  const user = await db.collection('users').findOne({ _id: session.userId })
+  if (!user) return null
+  return { tokenHash, user }
+}
+
+async function createSession(db, userId) {
+  const token = newSessionToken()
+  await db.collection('sessions').insertOne({
+    _id: hashToken(token),
+    userId,
+    createdAt: new Date(),
+    expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+  })
+  return token
+}
+
+function publicUser(user) {
+  return {
+    email: user.email,
+    name: user.name || '',
+  }
+}
+
+/**
+ * Create the ConSpee HTTP server handling auth/data API routes and static dist files.
+ * @param {{ resolveDb?: () => Promise<any>, dbStatus?: () => any, distDir?: string }} [opts]
+ */
+export function createAppServer(opts = {}) {
+  const resolveDb = opts.resolveDb || getDb
+  const dbStatus = opts.dbStatus || getDbStatus
+  const distDir = path.resolve(opts.distDir || path.resolve(process.cwd(), 'dist'))
+
+  return http.createServer(async (req, res) => {
+    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
+    const pathname = url.pathname
+
+    if (pathname.startsWith('/api/')) {
+      try {
+        if (pathname === '/api/health' && req.method === 'GET') {
+          await resolveDb()
+          return sendJson(res, 200, { ok: true, ...dbStatus() })
+        }
+
+        const db = await resolveDb()
+        if (!db) {
+          const status = dbStatus()
+          return sendJson(res, 503, {
+            error: status.configured
+              ? 'Could not reach MongoDB Atlas. Check your connection string and network access.'
+              : 'MongoDB Atlas is not configured on the server (missing MONGODB_URI in .env).',
+          })
+        }
+
+        if (pathname === '/api/auth/me' && req.method === 'GET') {
+          const auth = await getAuthenticatedSession(req, db)
+          if (!auth) return sendJson(res, 200, { user: null })
+          return sendJson(res, 200, {
+            user: publicUser(auth.user),
+            data: sanitizeUserData(auth.user.data),
+          })
+        }
+
+        if (pathname === '/api/auth/register' && req.method === 'POST') {
+          const body = await readJsonBody(req)
+          const email = normalizeEmail(body.email)
+          const password = typeof body.password === 'string' ? body.password : ''
+          const name = typeof body.name === 'string' ? body.name.trim().slice(0, 60) : ''
+          if (!email) return sendJson(res, 400, { error: 'Please enter a valid email address.' })
+          if (password.length < 8) {
+            return sendJson(res, 400, { error: 'Password must be at least 8 characters.' })
+          }
+
+          const existing = await db.collection('users').findOne({ email })
+          if (existing) {
+            return sendJson(res, 409, { error: 'An account with this email already exists.' })
+          }
+
+          const now = new Date()
+          const userData = sanitizeUserData(body.data)
+          const doc = {
+            email,
+            name,
+            passwordHash: hashPassword(password),
+            data: userData,
+            createdAt: now,
+            updatedAt: now,
+          }
+          const result = await db.collection('users').insertOne(doc)
+          const token = await createSession(db, result.insertedId)
+          return sendJson(
+            res,
+            201,
+            { user: publicUser(doc), data: userData },
+            { 'Set-Cookie': sessionCookieHeader(token, Math.floor(SESSION_TTL_MS / 1000)) },
+          )
+        }
+
+        if (pathname === '/api/auth/login' && req.method === 'POST') {
+          const body = await readJsonBody(req)
+          const email = normalizeEmail(body.email)
+          const password = typeof body.password === 'string' ? body.password : ''
+          if (!email || !password) {
+            return sendJson(res, 400, { error: 'Please enter your email and password.' })
+          }
+
+          const user = await db.collection('users').findOne({ email })
+          if (!user || !verifyPassword(password, user.passwordHash)) {
+            return sendJson(res, 401, { error: 'Incorrect email or password.' })
+          }
+
+          const token = await createSession(db, user._id)
+          return sendJson(
+            res,
+            200,
+            { user: publicUser(user), data: sanitizeUserData(user.data) },
+            { 'Set-Cookie': sessionCookieHeader(token, Math.floor(SESSION_TTL_MS / 1000)) },
+          )
+        }
+
+        if (pathname === '/api/auth/logout' && req.method === 'POST') {
+          const token = parseCookies(req)[SESSION_COOKIE]
+          if (token) {
+            await db.collection('sessions').deleteOne({ _id: hashToken(token) })
+          }
+          return sendJson(
+            res,
+            200,
+            { ok: true },
+            { 'Set-Cookie': sessionCookieHeader('', 0) },
+          )
+        }
+
+        if (pathname === '/api/data' && req.method === 'PUT') {
+          const auth = await getAuthenticatedSession(req, db)
+          if (!auth) return sendJson(res, 401, { error: 'Please sign in to save to the cloud.' })
+          const body = await readJsonBody(req)
+          const cleanData = sanitizeUserData(body.data)
+          const updatedAt = new Date()
+          await db
+            .collection('users')
+            .updateOne({ _id: auth.user._id }, { $set: { data: cleanData, updatedAt } })
+          return sendJson(res, 200, { ok: true, savedAt: updatedAt.toISOString() })
+        }
+
+        if (pathname === '/api/data' && req.method === 'DELETE') {
+          const auth = await getAuthenticatedSession(req, db)
+          if (!auth) return sendJson(res, 401, { error: 'Please sign in first.' })
+          const cleanData = freshUserData()
+          const updatedAt = new Date()
+          await db
+            .collection('users')
+            .updateOne({ _id: auth.user._id }, { $set: { data: cleanData, updatedAt } })
+          return sendJson(res, 200, { ok: true, data: cleanData })
+        }
+
+        return sendJson(res, 404, { error: 'API route not found.' })
+      } catch (err) {
+        const status = err?.status || 500
+        return sendJson(res, status, { error: err?.message || 'Unexpected server error.' })
+      }
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' })
+      return res.end('Method Not Allowed')
+    }
+
+    const relPath = decodeURIComponent(pathname === '/' ? '/index.html' : pathname)
+    const filePath = path.resolve(distDir, '.' + relPath)
+    if (!filePath.startsWith(distDir + path.sep) && filePath !== distDir) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' })
+      return res.end('Forbidden')
+    }
+
+    fs.stat(filePath, (err, stat) => {
+      if (err || !stat.isFile()) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+        return res.end('Not Found')
+      }
+      const ext = path.extname(filePath).toLowerCase()
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+        'Content-Length': stat.size,
+      })
+      if (req.method === 'HEAD') return res.end()
+      fs.createReadStream(filePath).pipe(res)
+    })
+  })
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+
+if (isMain) {
+  loadEnvFile()
+  const port = Number(process.env.PORT || 8181)
+  const host = process.env.HOST || '127.0.0.1'
+  const server = createAppServer()
+
+  getDb().then((database) => {
+    if (database) console.log('Connected to MongoDB Atlas.')
+    else console.warn('MongoDB Atlas not connected:', getDbStatus().error)
+  })
+
+  server.listen(port, host, () => {
+    console.log(`ConSpee server listening on http://${host}:${port}/`)
+  })
+
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.on(sig, async () => {
+      await closeDb()
+      server.close(() => process.exit(0))
+    })
+  }
+}

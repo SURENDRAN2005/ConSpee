@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict'
+import { createAppServer } from '../server/index.mjs'
+import {
+  freshUserData,
+  hashPassword,
+  hashToken,
+  newSessionToken,
+  normalizeEmail,
+  sanitizeUserData,
+  verifyPassword,
+} from '../server/security.mjs'
+
+// 1. Security helpers
+const pwHash = hashPassword('correct-horse-battery')
+assert.ok(pwHash.includes(':'))
+assert.equal(verifyPassword('correct-horse-battery', pwHash), true)
+assert.equal(verifyPassword('wrong-password', pwHash), false)
+assert.equal(verifyPassword('anything', 'invalid'), false)
+
+assert.equal(normalizeEmail('  Alice@Example.COM '), 'alice@example.com')
+assert.equal(normalizeEmail('not-an-email'), null)
+
+const tok = newSessionToken()
+assert.ok(tok.length >= 32)
+assert.equal(hashToken(tok).length, 64)
+
+const sanitized = sanitizeUserData({
+  log: Array.from({ length: 250 }, (_, i) => ({ i })),
+  auto: 1,
+  large: false,
+  goal: 2,
+  extra: 'ignored',
+})
+assert.equal(sanitized.log.length, 200)
+assert.equal(sanitized.auto, true)
+assert.equal(sanitized.goal, 2)
+assert.equal('extra' in sanitized, false)
+
+// 2. Minimal in-memory MongoDB collection mock for HTTP route testing
+function makeMockDb() {
+  let seq = 1
+  const store = { users: [], sessions: [] }
+  const matches = (doc, q) =>
+    Object.entries(q).every(([k, v]) => {
+      if (v && typeof v === 'object' && '$gt' in v) return doc[k] > v.$gt
+      return doc[k] === v
+    })
+  return {
+    collection(name) {
+      const list = store[name]
+      return {
+        async findOne(q) {
+          return list.find((d) => matches(d, q)) || null
+        },
+        async insertOne(doc) {
+          const copy = { _id: doc._id || `id-${seq++}`, ...doc }
+          list.push(copy)
+          return { insertedId: copy._id }
+        },
+        async updateOne(q, update) {
+          const hit = list.find((d) => matches(d, q))
+          if (hit && update.$set) Object.assign(hit, update.$set)
+        },
+        async deleteOne(q) {
+          const idx = list.findIndex((d) => matches(d, q))
+          if (idx >= 0) list.splice(idx, 1)
+        },
+      }
+    },
+  }
+}
+
+// 3. Unconfigured DB returns 503 on auth endpoints
+{
+  const srv = createAppServer({
+    resolveDb: async () => null,
+    dbStatus: () => ({ configured: false, connected: false, error: 'MONGODB_URI is not set.' }),
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${srv.address().port}`
+  const health = await fetch(base + '/api/health')
+  assert.equal(health.status, 200)
+  const hJson = await health.json()
+  assert.equal(hJson.configured, false)
+
+  const reg = await fetch(base + '/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'a@b.com', password: 'password123' }),
+  })
+  assert.equal(reg.status, 503)
+  await new Promise((r) => srv.close(r))
+}
+
+// 4. Full register -> me -> sync -> logout -> login -> delete flow
+{
+  const db = makeMockDb()
+  const srv = createAppServer({
+    resolveDb: async () => db,
+    dbStatus: () => ({ configured: true, connected: true, error: null }),
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${srv.address().port}`
+
+  const regRes = await fetch(base + '/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'speaker@example.com',
+      password: 'password123',
+      name: 'Alex',
+      data: { ...freshUserData(), large: true },
+    }),
+  })
+  assert.equal(regRes.status, 201)
+  const cookie = regRes.headers.get('set-cookie').split(';')[0]
+  assert.ok(cookie.startsWith('conspee_session='))
+  const regBody = await regRes.json()
+  assert.equal(regBody.user.email, 'speaker@example.com')
+  assert.equal(regBody.data.large, true)
+
+  const meRes = await fetch(base + '/api/auth/me', { headers: { Cookie: cookie } })
+  assert.equal(meRes.status, 200)
+  assert.equal((await meRes.json()).user.name, 'Alex')
+
+  const putRes = await fetch(base + '/api/data', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ data: { ...freshUserData(), goal: 3 } }),
+  })
+  assert.equal(putRes.status, 200)
+
+  const outRes = await fetch(base + '/api/auth/logout', {
+    method: 'POST',
+    headers: { Cookie: cookie },
+  })
+  assert.equal(outRes.status, 200)
+
+  const meAfterOut = await fetch(base + '/api/auth/me', { headers: { Cookie: cookie } })
+  assert.equal((await meAfterOut.json()).user, null)
+
+  const badLogin = await fetch(base + '/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'speaker@example.com', password: 'wrongpassword' }),
+  })
+  assert.equal(badLogin.status, 401)
+
+  const goodLogin = await fetch(base + '/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'speaker@example.com', password: 'password123' }),
+  })
+  assert.equal(goodLogin.status, 200)
+  const loginCookie = goodLogin.headers.get('set-cookie').split(';')[0]
+  assert.equal((await goodLogin.json()).data.goal, 3)
+
+  const delRes = await fetch(base + '/api/data', {
+    method: 'DELETE',
+    headers: { Cookie: loginCookie },
+  })
+  assert.equal(delRes.status, 200)
+  assert.equal((await delRes.json()).data.goal, null)
+
+  await new Promise((r) => srv.close(r))
+}
+
+console.log('Auth security and API routes OK')

@@ -1,0 +1,43 @@
+const cacheName="conspee-460c6be73e0e67", main=["./app.js","./audio.js","./brand.svg","./checkin.js","./coach.js","./dsp.js","./icon-192.png","./icon-512.png","./icon-safe.png","./icons.webp","./index.html","./jakarta.woff2","./manifest.webmanifest","./sky.webp","./software.js","./style.css","./symbols.js","./tap.js"], assets=["./analyse.js","./app.js","./audio.js","./brand.svg","./checkin.js","./coach.js","./dsp.js","./icon-192.png","./icon-512.png","./icon-safe.png","./icons.webp","./index.html","./jakarta.woff2","./kernel.wasm","./manifest.webmanifest","./network.js","./panel.js","./rooms/classroom.glb.bin","./rooms/interview.glb.bin","./rooms/one-to-one.glb.bin","./rooms/online.glb.bin","./rooms/public-speaking.glb.bin","./rooms/workplace.glb.bin","./sky.webp","./software.js","./speech.f16","./speech.json","./style.css","./symbols.js","./tap.js","./vendor/loaders/GLTFLoader.js","./vendor/three.core.min.js","./vendor/three.module.min.js","./vendor/utils/BufferGeometryUtils.js","./world.js"]
+const urlOf=p=>new URL(p,self.registration.scope).href
+const known=new Set(assets.map(urlOf))
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+ 
+ const c=await caches.open(cacheName)
+ await c.addAll(main.map(urlOf))
+})()))
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+ const keys=await caches.keys()
+ await Promise.all(keys.filter(k=>k.startsWith('conspee-')&&k!==cacheName).map(k=>caches.delete(k)))
+ await self.clients.claim()
+})()))
+async function load(url,strict=false){
+ const c=await caches.open(cacheName)
+ const hit=await c.match(url)
+ if(hit)return hit
+ const res=await fetch(url)
+ if(res.ok&&!res.redirected){
+   try{await c.put(url,res.clone())}catch(err){if(strict)throw err}
+ }else if(strict)throw Error('Not saved')
+ return res
+}
+self.addEventListener('fetch',event=>{
+ if(event.request.method!=='GET')return
+ let url=event.request.url
+ if(event.request.mode==='navigate'&&new URL(url).pathname===new URL(self.registration.scope).pathname)url=urlOf('./index.html')
+ if(known.has(url))event.respondWith(load(url))
+})
+self.addEventListener('message',event=>{
+ if(event.data!=='save-all')return
+ const port=event.ports[0]
+ event.waitUntil((async()=>{
+   try{
+     let n=0
+     for(let i=0;i<assets.length;i+=3)await Promise.all(assets.slice(i,i+3).map(async p=>{
+       await load(urlOf(p),true)
+       port.postMessage({n:++n,total:assets.length})
+     }))
+     port.postMessage({done:true})
+   }catch{port.postMessage({error:true})}
+ })())
+})

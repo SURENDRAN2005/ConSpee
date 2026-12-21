@@ -1,0 +1,31 @@
+;; Blocks of 16 output channels, transposed weights. One call per projection.
+(module
+ (memory (export "memory") 192)
+ (func (export "linear") (param $src i32)(param $w i32)(param $dst i32)(param $n i32)(param $d i32)(param $o i32)
+  (local $wp i32)(local $x i32)(local $end i32)(local $j i32)
+  (local $a v128)(local $b v128)(local $c v128)(local $e v128)(local $v v128)
+  (loop $rows
+   (local.set $wp (local.get $w))
+   (local.set $end (i32.add (local.get $src) (i32.mul (local.get $d)(i32.const 4))))
+   (local.set $j (local.get $o))
+   (loop $blocks
+    (local.set $x (local.get $src))
+    (local.set $a (v128.const i32x4 0 0 0 0))
+    (local.set $b (local.get $a))(local.set $c (local.get $a))(local.set $e (local.get $a))
+    (loop $inner
+     (local.set $v (v128.load32_splat (local.get $x)))
+     (local.set $a (f32x4.add (local.get $a)(f32x4.mul (local.get $v)(v128.load (local.get $wp)))))
+     (local.set $b (f32x4.add (local.get $b)(f32x4.mul (local.get $v)(v128.load offset=16 (local.get $wp)))))
+     (local.set $c (f32x4.add (local.get $c)(f32x4.mul (local.get $v)(v128.load offset=32 (local.get $wp)))))
+     (local.set $e (f32x4.add (local.get $e)(f32x4.mul (local.get $v)(v128.load offset=48 (local.get $wp)))))
+     (local.set $wp (i32.add (local.get $wp)(i32.const 64)))
+     (local.set $x (i32.add (local.get $x)(i32.const 4)))
+     (br_if $inner (i32.lt_u (local.get $x)(local.get $end))))
+    (v128.store (local.get $dst)(local.get $a))
+    (v128.store offset=16 (local.get $dst)(local.get $b))
+    (v128.store offset=32 (local.get $dst)(local.get $c))
+    (v128.store offset=48 (local.get $dst)(local.get $e))
+    (local.set $dst (i32.add (local.get $dst)(i32.const 64)))
+    (br_if $blocks (local.tee $j (i32.sub (local.get $j)(i32.const 16)))))
+   (local.set $src (local.get $end))
+   (br_if $rows (local.tee $n (i32.sub (local.get $n)(i32.const 1)))))))

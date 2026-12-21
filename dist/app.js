@@ -1,0 +1,1473 @@
+import paths from './symbols.js'
+import { Take, warm, dispose, play, silence } from './audio.js'
+import { rooms, roles, levels, types, recommend, initial, adapt, guidance } from './coach.js'
+import { S, compute, domains } from './checkin.js'
+
+const $ = (s) => document.querySelector(s),
+  root = $('#page'),
+  key = 'conspee.local.v1'
+const esc = (x) =>
+  String(x ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  )
+const ico = (k) =>
+  k ? `<svg class="ico" aria-hidden="true" viewBox="0 0 24 24">${paths[k] || ''}</svg>` : ''
+const art = (n) => `<span aria-hidden="true" class="art art${n}"></span>`
+const button = (label, icon, run, kind = '', detail = '') => ({ label, icon, run, kind, detail })
+const fresh = () => ({
+  log: [],
+  auto: false,
+  large: false,
+  goal: null,
+  role: null,
+  focus: null,
+  check: null,
+  age: null,
+})
+let d = fresh(),
+  persist = true
+try {
+  d = { ...d, ...JSON.parse(localStorage.getItem(key) || '{}') }
+  if (!Array.isArray(d.log)) d = fresh()
+} catch {
+  persist = false
+}
+let page = 'home',
+  lastPage,
+  view,
+  actions = [],
+  state = {},
+  take = null,
+  pcm = null,
+  room = null,
+  level = 0,
+  people = 0,
+  turn = 0,
+  prompt = '',
+  result = null,
+  world,
+  pendingWorld
+let mode = 'speech',
+  recording = false,
+  busy = false,
+  attempt = 0,
+  alertTimer,
+  readId = 0,
+  installEvent,
+  voice = null,
+  xrSupported = false,
+  practiceActive = false,
+  user = null,
+  authMode = 'login',
+  authError = '',
+  authBusy = false,
+  syncTimer = null,
+  syncNote = ''
+const date = (t) =>
+  new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+const home = () => go('home'),
+  to = (p) => () => go(p)
+const face = ['Frown', 'Meh', 'Smile'],
+  comfortWords = ['Uncomfortable', 'Okay', 'Comfortable'],
+  confidenceWords = ['Unsure', 'Some confidence', 'Confident']
+const tiles = [
+  ['Check in', 'How do you feel?', 'check', 'Heart'],
+  ['Speech check', 'Record your voice', 'speech', 'Mic'],
+  ['Practice rooms', 'Try a 3D conversation', 'rooms', 'Glasses'],
+  ['My progress', 'See your journey', 'progress', 'ChartNoAxesColumn'],
+]
+function notify(message) {
+  clearTimeout(alertTimer)
+  $('#notice').textContent = message
+  $('#notice').classList.add('up')
+  world?.notice(message)
+  alertTimer = setTimeout(() => $('#notice').classList.remove('up'), 4400)
+}
+function save() {
+  try {
+    localStorage.setItem(key, JSON.stringify(d))
+    persist = true
+  } catch {
+    persist = false
+    notify('Storage is unavailable. Your changes will last only until you close this page.')
+  }
+  if (user) scheduleSync()
+}
+async function api(url, method = 'GET', body) {
+  const res = await fetch(url, {
+    method,
+    credentials: 'same-origin',
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'Request failed.')
+  return data
+}
+function scheduleSync() {
+  clearTimeout(syncTimer)
+  syncTimer = setTimeout(() => syncCloud(true), 400)
+}
+async function syncCloud(quietMode = false) {
+  if (!user) return
+  try {
+    await api('/api/data', 'PUT', { data: d })
+    syncNote = 'Synced to MongoDB Atlas'
+    if (!quietMode) {
+      notify('Progress and preferences synced to MongoDB Atlas.')
+      if (page === 'auth') render()
+    }
+  } catch (err) {
+    syncNote = err.message
+    if (!quietMode) notify(err.message)
+  }
+}
+async function hydrateAuth() {
+  try {
+    const res = await api('/api/auth/me')
+    if (res.user) {
+      user = res.user
+      if (res.data) {
+        d = { ...fresh(), ...res.data }
+        try {
+          localStorage.setItem(key, JSON.stringify(d))
+        } catch {}
+      }
+      syncNote = 'Synced to MongoDB Atlas'
+      render()
+    }
+  } catch {}
+}
+async function submitAuth(form) {
+  if (authBusy) return
+  const fd = new FormData(form)
+  const email = String(fd.get('email') || '').trim()
+  const password = String(fd.get('password') || '')
+  const name = String(fd.get('name') || '').trim()
+  authError = ''
+  authBusy = true
+  render()
+  try {
+    const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login'
+    const payload = authMode === 'register' ? { email, password, name, data: d } : { email, password }
+    const res = await api(endpoint, 'POST', payload)
+    user = res.user
+    if (res.data) {
+      d = { ...fresh(), ...res.data }
+      try {
+        localStorage.setItem(key, JSON.stringify(d))
+      } catch {}
+    }
+    syncNote = 'Synced to MongoDB Atlas'
+    authBusy = false
+    home()
+    notify('Signed in as ' + (user.name || user.email) + '.')
+  } catch (err) {
+    authBusy = false
+    authError = err.message
+    render()
+  }
+}
+async function signOut() {
+  try {
+    await api('/api/auth/logout', 'POST')
+  } catch {}
+  clearTimeout(syncTimer)
+  user = null
+  syncNote = ''
+  authError = ''
+  home()
+  notify('Signed out. You can continue practising as a guest.')
+}
+function quiet() {
+  readId++
+  if (voice) {
+    speechSynthesis.cancel()
+    voice = null
+  }
+  silence()
+  document.querySelectorAll('.speaking').forEach((b) => b.classList.remove('speaking'))
+}
+function read(text, el, automatic = false) {
+  if (recording || busy) return
+  const was = voice
+  quiet()
+  if (was && !automatic && was.text === text) return
+  if (!window.speechSynthesis) {
+    notify('Read aloud is unavailable in this browser. Try a browser with an English voice.')
+    return
+  }
+  const list = speechSynthesis.getVoices(),
+    local =
+      list.find((x) => x.localService && /^en-IN/i.test(x.lang)) ||
+      list.find((x) => x.localService && /^en/i.test(x.lang))
+  if (list.length && !local) {
+    notify('Install an English voice on your device to hear the instructions.')
+    return
+  }
+  const u = new SpeechSynthesisUtterance(text),
+    id = readId
+  u.lang = local?.lang || 'en-IN'
+  if (local) u.voice = local
+  u.rate = 0.88
+  voice = u
+  el?.classList.add('speaking')
+  u.onend = u.onerror = (e) => {
+    if (readId !== id) return
+    voice = null
+    el?.classList.remove('speaking')
+    if (e.error) notify('No voice was available. Check speech settings on this device.')
+  }
+  speechSynthesis.speak(u)
+}
+function say() {
+  read(
+    view.speech || [view.title, view.desc, ...view.options.map((a) => a.label)].join('. '),
+    $('.listen'),
+  )
+}
+function tap(a, i) {
+  if (!a) return
+  if (!a.kind.includes('listen')) quiet()
+  a.run(i)
+}
+function btn(a, extra = '') {
+  const n = actions.push(a) - 1
+  return `<button class="${a.kind} ${extra}" data-a="${n}" ${a.kind.includes('solo') ? 'aria-label="' + esc(a.label) + '" title="' + esc(a.label) + '"' : ''} ${a.kind.includes('sel ') ? 'aria-pressed="true"' : ''}>${ico(a.icon)}<span>${esc(a.label)}${a.detail ? `<small>${esc(a.detail)}</small>` : ''}</span></button>`
+}
+const hear = () => button('Listen', 'Volume2', say, 'listen')
+function nav() {
+  const navLinks = [
+    ['Home', 'House', 'home'],
+    ['Practice', 'Glasses', 'rooms'],
+    ['Progress', 'ChartNoAxesColumn', 'progress'],
+  ]
+  return `<button data-home class="brand"><img src="./brand.svg" alt="">ConSpee</button>
+ <nav>${navLinks.map(([label, icon, p]) => btn(button(label, icon, to(p), p === page || (p === 'rooms' && practiceActive) ? 'current' : ''))).join('')}</nav>
+ <div class="headtools">${btn(button('Enter VR', 'Glasses', to('vr'), 'vr'))}${btn(button(user ? user.name || user.email.split('@')[0] : 'Sign in', 'UserRound', to('auth'), 'glass authpill'))}${btn(button('Settings', 'Settings', to('settings'), 'solo glass'))}</div>`
+}
+function getWorld() {
+  if (!pendingWorld)
+    pendingWorld = import('./world.js')
+      .then((m) => (world = m.init(notify)))
+      .catch(() => {
+        pendingWorld = null
+        throw Error('This browser could not load 3D. You can still practise here.')
+      })
+  return pendingWorld
+}
+function stopAudio() {
+  take?.stop()
+  take = null
+  attempt++
+  recording = false
+  busy = false
+  quiet()
+}
+function go(p) {
+  if (page !== p) lastPage = page
+  stopAudio()
+  $('#notice').classList.remove('up')
+  page = p
+  if (p === 'home' || ['rooms', 'check', 'speech', 'progress', 'settings', 'profile'].includes(p)) {
+    pcm = null
+    result = null
+    room = null
+    practiceActive = false
+  }
+  if (p === 'check') {
+    state = { step: 0, answers: {}, items: {} }
+  }
+  if (p === 'speech') {
+    mode = 'speech'
+    turn = 0
+    prompt = 'Tell me about a place you like.'
+    warm()
+  }
+  if (p === 'rooms') getWorld().catch(() => {})
+  if (p === 'profile') state = { step: 0 }
+  if (p === 'progress' && lastPage !== 'entry') state.start = 0
+  if (p === 'vr') {
+    state.return = lastPage || 'home'
+    getWorld()
+      .then(() => {
+        if (page === 'vr') render()
+      })
+      .catch((e) => notify(e.message))
+  }
+  if (p === 'home') {
+    dispose()
+    state = {}
+  }
+  render(true)
+}
+function layout() {
+  const { title, desc, options, over, html = '', style = '', back, artwork } = view
+  const top = back && !busy && !recording ? btn(button('Back', 'ChevronLeft', back, 'back')) : ''
+  return `<section class="panel ${style}">
+ <div class="panelnav">${top}<span>${esc(over)}</span>${!busy && !recording ? btn(hear()) : ''}</div>
+ ${artwork != null ? art(artwork) : ''}
+ <h1>${esc(title)}</h1>${desc ? `<p>${esc(desc)}</p>` : ''}${html}
+ <div class="choices">${options.map((a) => btn(a)).join('')}</div></section>`
+}
+function dashboard() {
+  const options = tiles.map(([t, p, k, icon]) => button(t, icon, to(k), '', p))
+  view = {
+    title: 'Speak at your own pace.',
+    desc: 'Choose an activity to get started.',
+    speech:
+      'Welcome to ConSpee. Choose Start practice to speak with a listener. The pink heart is a check-in. The blue microphone checks your speech. The purple headset opens practice rooms. The green chart shows your progress.',
+    options: [
+      button('Start practice', 'Play', quick),
+      ...options,
+      button('Settings', 'Settings', to('settings')),
+    ],
+  }
+  return `<section class="hero">
+ <div class="heroCopy"><h1>Speak at your<br><em>own pace.</em></h1>
+ <p>Build speaking confidence with gentle, guided practice.</p>
+ <div class="cta">${btn(button('Start practice', 'Play', quick, 'primary'))}${btn(hear(), 'glass')}</div></div>
+ </section>
+ <section class="explore"><h2>Explore ConSpee</h2>
+ <div class="tiles">${options.map((a, i) => `<article class="tile t${i}"><button class="tilelink" data-a="${actions.push(a) - 1}">${art(i)}<strong>${a.label}</strong><span>${a.detail}</span></button>${btn(button('Hear ' + a.label, 'Volume2', () => read(a.label + '. ' + a.detail + '.', document.querySelector('.t' + i + ' .listen')), 'solo listen'))}</article>`).join('')}</div></section>`
+}
+function render(focus = false) {
+  if (page === 'session' && mode !== 'room') {
+    page = 'home'
+  }
+  actions = []
+  document.documentElement.classList.toggle('large', d.large)
+  document.body.classList.toggle('immersive', !!world?.active())
+  $('header').innerHTML = nav()
+  if (page === 'home') root.innerHTML = dashboard()
+  else {
+    view = screen()
+    root.innerHTML = layout()
+  }
+  document.title = page === 'home' ? 'ConSpee · Speech practice' : view.title + ' · ConSpee'
+  $('#footer').innerHTML =
+    page === 'home'
+      ? `<span>${ico('ShieldCheck')} ${user ? 'Signed in · ' + esc(user.email) : 'Your voice stays on this device'}</span>${btn(button('Install app', 'Download', to('install'), 'link'))}`
+      : ''
+  if (focus) {
+    root.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
+  }
+  if (world) {
+    world.room(['session', 'solo'].includes(page) ? room : null, people)
+    world.show(view, tap, say, home, recording, busy)
+  }
+  if (focus && d.auto && !busy && !recording && !['vr'].includes(page)) say()
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button')
+  if (!b) return
+  if (b.hasAttribute('data-home')) home()
+  else if (b.dataset.a != null) tap(actions[+b.dataset.a], b)
+})
+document.addEventListener('submit', (e) => {
+  if (e.target?.id === 'authForm') {
+    e.preventDefault()
+    submitAuth(e.target)
+  }
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && page !== 'home') {
+    if (recording || busy) cancelTake()
+    else (view.back || home)()
+  }
+})
+window.addEventListener('pagehide', () => {
+  stopAudio()
+  dispose()
+  pcm = null
+})
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) home()
+})
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && (recording || busy) && !world?.active()) {
+    cancelTake()
+    notify('Recording stopped when you left the app.')
+  }
+})
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault()
+  installEvent = e
+  if (page === 'install') render()
+})
+window.addEventListener('appinstalled', () => {
+  installEvent = null
+  home()
+  notify('ConSpee is installed.')
+})
+navigator.xr
+  ?.isSessionSupported('immersive-vr')
+  .then((ok) => {
+    xrSupported = ok
+    if (page === 'vr') render()
+  })
+  .catch(() => {})
+function options(labels, run, icons = [], selected = -1) {
+  return labels.map((l, i) => button(l, icons[i], () => run(i), selected === i ? 'sel ' : ''))
+}
+const next = (name, cb, icon = 'Check') => button(name, icon, cb, 'primary')
+function quick() {
+  const i = recommend(d)
+  choose(i, initial(d, i))
+  begin()
+}
+function choose(i, lv = initial(d, i)) {
+  room = rooms[i]
+  level = lv
+  turn = 0
+  mode = 'room'
+  practiceActive = true
+  people = Math.min(room.max, [1, Math.max(2, Math.ceil(room.max / 2)), room.max][lv])
+  getWorld().catch(() => {})
+  warm()
+}
+function begin() {
+  const old = d.log.filter((x) => x.room === room.i && x.level === level).length
+  prompt = room.prompts[level][(old + turn) % 3]
+  pcm = null
+  result = null
+  go('session')
+  if (!world)
+    getWorld()
+      .then(() => {
+        if (page === 'session' || page === 'solo') render()
+      })
+      .catch((e) => {
+        const el = $('#sceneStatus')
+        if (el) el.textContent = e.message
+        notify(e.message)
+      })
+}
+
+function levelScreen() {
+  const change = (l) => {
+    level = l
+    people = Math.min(room.max, [1, Math.max(2, Math.ceil(room.max / 2)), room.max][l])
+    render()
+  }
+  return {
+    title: room.name,
+    desc: 'Choose your pace and how many people will listen. You can practise alone.',
+    over: 'Practice room',
+    back: to('rooms'),
+    style: 'setup',
+    options: [
+      ...options(levels, change, ['Flower2', 'Waves', 'Sparkles'], level),
+      button('Fewer', 'Minus', () => {
+        people = Math.max(0, people - 1)
+        render()
+      }),
+      button(
+        people + ' listening',
+        'Users',
+        () => {
+          people = people ? 0 : 1
+          render()
+        },
+        'count',
+      ),
+      button('More', 'Plus', () => {
+        people = Math.min(room.max, people + 1)
+        render()
+      }),
+      next('Enter room', begin, 'Play'),
+    ],
+  }
+}
+function check() {
+  const q = [
+    [
+      'stress',
+      'Do you feel nervous about speaking?',
+      ['Yes', 'No', 'Skip'],
+      ['Frown', 'Smile', 'ChevronRight'],
+    ],
+    [
+      'avoid',
+      'Have you held back from speaking lately?',
+      ['Yes', 'No', 'Skip'],
+      ['Frown', 'Smile', 'ChevronRight'],
+    ],
+    ['confidence', 'How confident do you feel about sharing an idea?', confidenceWords, face],
+    ['goal', 'Where would you like to speak?', rooms.map((r) => r.name), rooms.map((r) => r.icon)],
+  ]
+  const [k, title, labels, icons] = q[state.step]
+  return {
+    title,
+    over: 'Check in · ' + (state.step + 1) + ' of 4',
+    desc: state.step === 0 ? 'Your answers stay in this browser. Skip any question you prefer.' : '',
+    back: () => {
+      if (state.step) {
+        state.step--
+        render(true)
+      } else home()
+    },
+    artwork: 0,
+    style: state.step === 3 ? 'grid' : '',
+    options: [
+      ...options(
+        labels,
+        (i) => {
+          state.answers[k] = state.step < 2 ? (i === 2 ? null : !i) : i
+          if (state.step < 3) {
+            state.step++
+            render(true)
+          } else finishCheck()
+        },
+        icons,
+      ),
+      ...(state.step >= 2
+        ? [
+            button('Skip', null, () => {
+              state.answers[k] = null
+              if (state.step === 3) finishCheck()
+              else {
+                state.step++
+                render(true)
+              }
+            }),
+          ]
+        : []),
+    ],
+  }
+}
+function finishCheck() {
+  const a = state.answers
+  if (a.goal != null) d.goal = a.goal
+  const x = compute({
+    stress: a.stress,
+    avoidance: a.avoid,
+    confidence: a.confidence == null ? null : a.confidence * 5,
+    items: state.items,
+    scenario: S[d.goal ?? 0],
+    anxiety: {},
+  })
+  d.check = {
+    ...a,
+    domains: x.domains,
+    gentle: !!x.suggestion.level || Object.values(x.domains).some((v) => v.mean >= 3),
+    date: Date.now(),
+  }
+  save()
+  go('checked')
+}
+function reflect() {
+  const list = Object.values(domains).flat(),
+    [k, title] = list[state.item]
+  const advance = (i) => {
+    state.items[k] = i
+    if (++state.item === list.length) {
+      state.extended = true
+      finishCheck()
+    } else render(true)
+  }
+  return {
+    title,
+    over: 'This past week · ' + (state.item + 1) + ' of 9',
+    desc: 'How often did this happen?',
+    back: () => {
+      if (state.item) {
+        state.item--
+        render(true)
+      } else go('checked')
+    },
+    options: [
+      ...options(['Never', 'Rarely', 'Sometimes', 'Often', 'Always'], advance),
+      button('Skip', null, () => advance(null)),
+    ],
+  }
+}
+function profile() {
+  const list = [
+    ['role', 'What do you do?', roles],
+    ['goal', 'What would you like to practise?', rooms.map((r) => r.name)],
+    ['focus', 'What do you notice when speaking?', [...types, 'Nothing in particular']],
+    ['age', 'What is your age group?', ['Under 18', '18–29', '30–49', '50 or older']],
+  ]
+  const [k, title, choices] = list[state.step]
+  const pick = (i) => {
+    d[k] = i
+    save()
+    if (++state.step === list.length) {
+      go('rooms')
+    } else render(true)
+  }
+  return {
+    title,
+    desc: 'Optional. Your choices stay in this browser.',
+    over: 'Your preferences · ' + (state.step + 1) + ' of 4',
+    back: () => {
+      if (state.step) {
+        state.step--
+        render(true)
+      } else go('settings')
+    },
+    style: 'grid',
+    options: [...options(choices, pick, [], d[k]), button('Skip', null, () => pick(d[k]))],
+  }
+}
+function recorder() {
+  const inRoom = page === 'session'
+  const sub = inRoom ? room.name + ' · ' + levels[level] : 'Speech check'
+  const tip = inRoom
+    ? 'Drag to look around. Speak when you’re ready.'
+    : 'Answer the question or talk about anything you like for 3 to 60 seconds. Only you can hear your recording.'
+  let controls
+  if (recording) controls = [next('Finish', finish, 'Square'), button('Cancel', 'X', cancelTake)]
+  else if (busy) controls = [button('Cancel', 'X', cancelTake)]
+  else
+    controls = [
+      next('Start recording', record, 'Mic'),
+      button('New question', 'RefreshCw', () => {
+        turn++
+        if (inRoom) begin()
+        else {
+          prompt = [
+            'Tell me about a place you like.',
+            'What made you smile today?',
+            'Tell me about someone who helps you.',
+          ][turn % 3]
+          render(true)
+        }
+      }),
+      ...(inRoom
+        ? [
+            button('Practise without mic', 'MicOff', to('solo')),
+            button('Change room settings', 'SlidersHorizontal', to('level')),
+          ]
+        : [button('Speaking tips', 'HeartHandshake', to('tips'))]),
+    ]
+  return {
+    title: prompt,
+    back: inRoom ? to('rooms') : home,
+    over: sub,
+    artwork: inRoom ? null : 1,
+    style: inRoom ? 'stage' : '',
+    desc: recording ? 'Take your time. Choose Finish when you’re done.' : busy ? state.message : tip,
+    html:
+      (inRoom
+        ? '<div id="viewport" aria-label="3D room. Drag to look around." tabindex="0"><div id="sceneStatus" role="status">Opening room…</div></div>'
+        : '') +
+      (recording
+        ? '<div class="meter"><time>0:00</time><span><i></i></span><b>1:00</b></div>'
+        : busy
+          ? '<div class="loader"></div>'
+          : '<small class="private">' +
+            ico('ShieldCheck') +
+            'Audio stays on this device. It is discarded when you leave the activity.</small>'),
+    options: controls,
+  }
+}
+function cancelTake() {
+  stopAudio()
+  dispose()
+  render()
+  warm()
+}
+async function record() {
+  if (recording || busy) return
+  quiet()
+  state.message = 'Allow microphone access to record your voice. You can cancel at any time.'
+  busy = true
+  render()
+  const my = ++attempt
+  const t = (take = new Take())
+  try {
+    await t.start((sec, volume) => {
+      if (my !== attempt) return
+      if (sec < 0) {
+        cancelTake()
+        notify('The microphone disconnected. Please try again.')
+        return
+      }
+      const clock = Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0')
+      const time = $('time')
+      if (time) time.textContent = clock
+      const bar = $('.meter i')
+      if (bar) bar.style.transform = 'scaleX(' + volume + ')'
+      world?.time(clock)
+      if (sec >= 60) finish()
+    })
+    if (my !== attempt) return
+    busy = false
+    recording = true
+    render()
+  } catch (e) {
+    if (my !== attempt) return
+    cancelTake()
+    const msg =
+      e.name === 'NotAllowedError'
+        ? 'Microphone permission is off. Allow it in your browser’s site settings, or practise without a mic.'
+        : e.name === 'NotFoundError'
+          ? 'No microphone found. Connect one or practise without a mic.'
+          : 'We could not start your microphone. Check your browser and microphone settings.'
+    state.problem = msg
+    go('error')
+  }
+}
+async function finish() {
+  if (!recording || !take) return
+  const t = take,
+    my = attempt
+  recording = false
+  busy = true
+  state.message = 'Checking your recording on this device…'
+  render()
+  try {
+    const r = await t.finish()
+    if (my !== attempt) return
+    result = r
+    pcm = t.samples
+    go('result')
+  } catch (e) {
+    if (my === attempt) {
+      state.problem = e.message
+      go('error')
+    }
+  }
+}
+function flagsText(r) {
+  if (r.failed)
+    return 'The speech model could not finish. Only the sound and pause estimates are available.'
+  if (!r.windows) return 'No complete 3-second clip was loud enough for the speech model.'
+  return `${r.flagged} of ${r.windows} clips (${Math.round((r.flagged * 100) / r.windows)}%) had a possible repetition, long sound or block.`
+}
+function metrics(r) {
+  return `<div class="metrics">${[
+    [r.seconds.toFixed(1) + 's', 'Recorded'],
+    [r.active.toFixed(1) + 's', 'Sound detected'],
+    [r.gaps, 'Quiet gaps'],
+  ]
+    .map(([n, t]) => `<div><strong>${n}</strong>${t}</div>`)
+    .join('')}</div>`
+}
+function replay(data = pcm) {
+  if (!data) return
+  try {
+    play(data, () => notify('Playback finished.'))
+  } catch {
+    notify('Playback is unavailable on this device.')
+  }
+}
+function review() {
+  const r = result,
+    desc =
+      flagsText(r) +
+      ' Each clip is 3 seconds. This is a rough estimate, not a diagnosis or a percentage of syllables.'
+  return {
+    title: 'Your speech check',
+    over: mode === 'room' ? room.name : 'Recording complete',
+    desc,
+    xrText:
+      desc + ' ' + r.seconds.toFixed(1) + ' seconds. ' + r.gaps + ' quiet gaps. ' + guidance(r, d.focus),
+    html: metrics(r) + '<p class="tip">' + guidance(r, d.focus) + '</p>',
+    back: toActivity,
+    options: [
+      next('How did it feel?', to('comfort'), 'Heart'),
+      button('Play back', 'Play', () => replay()),
+      button('View patterns', 'AudioLines', to('patterns')),
+      button('Try again', 'RotateCcw', toActivity),
+      button('Discard', 'Trash2', home),
+    ],
+    speech:
+      desc +
+      ' You recorded ' +
+      r.seconds.toFixed(1) +
+      ' seconds. ' +
+      r.gaps +
+      ' quiet gaps. ' +
+      guidance(r, d.focus) +
+      ' Choose how it felt, play back your voice or try again.',
+  }
+}
+function patterns() {
+  const r = result,
+    rows = r.timeline.map((z, i) =>
+      button(
+        `${i * 3}–${(i + 1) * 3}s`,
+        'Play',
+        () => replay(pcm.slice(i * 48000, (i + 1) * 48000)),
+        'clip',
+        z
+          ? z.some(Boolean)
+            ? types.filter((_, j) => z[j]).join(', ')
+            : 'No pattern flagged'
+          : 'Not scored',
+      ),
+    )
+  const desc =
+    'Tap a clip to hear it. The model can miss sounds or flag them by mistake. Extra words alone do not count toward the flagged share.'
+  const details = types.map((t, i) => t + ' · ' + r.counts[i]).join('  /  ')
+  const tail =
+    'Only full clips count. ' +
+    r.tail.toFixed(1) +
+    ' seconds left over. Estimated quiet time between sounds was ' +
+    r.quiet.toFixed(1) +
+    ' seconds.'
+  return {
+    title: 'Possible patterns',
+    over: 'Review your recording',
+    desc,
+    back: to('result'),
+    html: '<p class="tip">' + details + '</p><p>' + tail + '</p>',
+    xrText: desc + ' ' + details + ' ' + tail,
+    style: 'grid',
+    options: [...rows, next('Done', to('result'))],
+  }
+}
+function toActivity() {
+  result = pcm = null
+  go(mode === 'room' ? 'session' : 'speech')
+}
+function saveSession() {
+  const prior = d.log.find((x) => x.room === (mode === 'room' ? room.i : null) && x.stats)?.stats
+  const current = mode === 'room' ? level : 0
+  state.next = adapt(current, state.comfort, state.confidence, result, prior)
+  const stats = result ? { ...result, timeline: undefined } : null
+  d.log.unshift({
+    at: Date.now(),
+    room: mode === 'room' ? room.i : null,
+    level: current,
+    comfort: state.comfort,
+    confidence: state.confidence,
+    next: state.next,
+    stats,
+    stress: d.check?.stress ?? null,
+  })
+  d.log = d.log.slice(0, 200)
+  save()
+  pcm = null
+  result = null
+  turn = 0
+  go('saved')
+}
+function saved() {
+  const { next: lv, stats } = d.log[0]
+  const desc =
+    state.comfort === 0
+      ? 'You can take a break now. A shorter question is always an option.'
+      : guidance(stats, d.focus)
+  return {
+    title: persist ? 'Practice saved' : 'Practice complete',
+    desc,
+    over: 'Your progress',
+    artwork: 3,
+    html:
+      '<p class="tip">Only your summary is kept.' +
+      (stats ? ' Your recording has been discarded.' : '') +
+      '</p>',
+    options: [
+      ...(mode === 'room'
+        ? [
+            next(
+              'Next · ' + levels[lv],
+              () => {
+                if (lv !== level) {
+                  level = lv
+                  people = Math.min(people, [1, Math.ceil(room.max / 2), room.max][level])
+                }
+                begin()
+              },
+              'Play',
+            ),
+            button('Choose a level', 'SlidersHorizontal', to('level')),
+          ]
+        : [next('Try a practice room', to('rooms'), 'Glasses')]),
+      button('My progress', 'ChartNoAxesColumn', to('progress')),
+      button('Take a break', 'Pause', home),
+    ],
+  }
+}
+function progress() {
+  const n = d.log.length,
+    total = d.log.reduce((a, b) => a + (b.stats?.seconds || 0), 0),
+    last = d.log[0]
+  const list = d.log.slice(state.start || 0, (state.start || 0) + 5)
+  const t = last
+    ? `${n} saved ${n === 1 ? 'session' : 'sessions'} · ${Math.round(total)} seconds recorded`
+    : 'After an activity, save your summary to see it here. Your voice recordings are never saved.'
+  const choice = list.map((r, i) =>
+    button(
+      (r.room == null ? 'Speech check' : rooms[r.room].name) + ' · ' + date(r.at),
+      'History',
+      () => {
+        state.entry = r
+        go('entry')
+      },
+      'clip',
+      comfortWords[r.comfort] + ' · ' + confidenceWords[r.confidence],
+    ),
+  )
+  const graph =
+    n > 1
+      ? `<div class="chart" aria-label="Self-rated confidence in the last 10 sessions, oldest to newest">${d.log
+          .slice(0, 10)
+          .reverse()
+          .map(
+            (r) =>
+              `<i style="height:${25 + r.confidence * 35}%" title="${confidenceWords[r.confidence]}"></i>`,
+          )
+          .join('')}</div><small>Confidence · oldest to newest</small>`
+      : ''
+  return {
+    title: 'My progress',
+    desc: t,
+    over: 'On this device',
+    back: home,
+    artwork: !n ? 3 : null,
+    html: graph,
+    options: [
+      ...choice,
+      ...(state.start
+        ? [
+            button('Newer', 'ChevronLeft', () => {
+              state.start -= 5
+              render(true)
+            }),
+          ]
+        : []),
+      ...(n > (state.start || 0) + 5
+        ? [
+            button('Older', 'ChevronRight', () => {
+              state.start = (state.start || 0) + 5
+              render(true)
+            }),
+          ]
+        : []),
+      ...(n ? [button('Download report', 'Download', download)] : []),
+      next('Start practice', quick, 'Play'),
+    ],
+  }
+}
+function entry() {
+  const r = state.entry,
+    s = r.stats
+  const desc =
+    comfortWords[r.comfort] +
+    '. ' +
+    confidenceWords[r.confidence] +
+    '. ' +
+    (s ? flagsText(s) : 'Practised without recording.')
+  return {
+    title: r.room == null ? 'Speech check' : rooms[r.room].name,
+    desc,
+    over: date(r.at),
+    back: to('progress'),
+    html: (s ? metrics(s) : '') + '<p>' + guidance(s, d.focus) + '</p>',
+    xrText:
+      desc +
+      ' ' +
+      (s ? s.seconds.toFixed(1) + ' seconds. ' + s.gaps + ' quiet gaps. ' : '') +
+      guidance(s, d.focus),
+    options: [
+      next(
+        'Practise again',
+        () => {
+          if (r.room == null) go('speech')
+          else {
+            choose(r.room, r.next)
+            go('level')
+          }
+        },
+        'Play',
+      ),
+      button('Delete summary', 'Trash2', to('delete')),
+    ],
+  }
+}
+function download() {
+  const rows = d.log.map((r) => {
+    const x = r.stats
+    return [
+      new Date(r.at).toISOString(),
+      r.room == null ? 'Speech check' : rooms[r.room].name,
+      levels[r.level],
+      comfortWords[r.comfort],
+      confidenceWords[r.confidence],
+      r.stress,
+      x?.seconds.toFixed(2),
+      x?.gaps,
+      x?.quiet,
+      x?.windows,
+      x?.flagged,
+      ...(x?.counts || Array(5).fill('')),
+      levels[r.next],
+    ].join(',')
+  })
+  const blob = new Blob(
+    [
+      [
+        'Time UTC,Activity,Pace,Comfort,Confidence,Reported nervousness,Seconds,Quiet gaps,Quiet seconds,Scored clips,Possibly flagged clips,' +
+          types.join(',') +
+          ',Next pace',
+        ...rows,
+      ].join('\r\n'),
+    ],
+    { type: 'text/csv;charset=utf-8' },
+  )
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = 'ConSpee-progress.csv'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+  notify('Your report contains private summaries. Share it only with someone you trust.')
+}
+function toggle(k) {
+  d[k] = !d[k]
+  save()
+  render()
+  if (k === 'auto' && d[k]) read('Voice guidance is on. I will read each new activity.')
+}
+const returnPractice = () => {
+  if (mode !== 'room') {
+    choose(recommend(d))
+    begin()
+  } else go('solo')
+}
+function screen() {
+  switch (page) {
+    case 'check':
+      return check()
+    case 'reflect':
+      return reflect()
+    case 'checked': {
+      const i = recommend(d),
+        l = initial(d, i),
+        a = d.check
+      const desc =
+        'Try ' +
+        rooms[i].name +
+        ' at the ' +
+        levels[l].toLowerCase() +
+        ' pace. ' +
+        (a.stress || a.avoid
+          ? 'You can start alone or with one listener.'
+          : 'You can choose a different room or take a break.')
+      const vals = Object.values(a.domains)
+        .map(
+          (x, j) =>
+            ['Feelings', 'Actions', 'Thoughts'][j] +
+            ': ' +
+            (x.mean == null ? 'skipped' : x.mean + ' / 4'),
+        )
+        .join(' · ')
+      return {
+        title: 'Thanks for checking in',
+        over: 'Your choice',
+        desc,
+        artwork: 0,
+        back: home,
+        html: state.extended
+          ? '<p class="tip">How often you noticed each experience<br>' + vals + '</p>'
+          : '',
+        xrText: desc + (state.extended ? ' ' + vals : ''),
+        options: [
+          next(
+            'Try ' + rooms[i].name,
+            () => {
+              choose(i, l)
+              go('level')
+            },
+            'Play',
+          ),
+          button('Check my speech', 'Mic', to('speech')),
+          button(state.extended ? 'Review answers' : 'Reflect on this week', 'BookOpen', () => {
+            state.item = 0
+            go('reflect')
+          }),
+          button('Take a break', 'Pause', home),
+        ],
+      }
+    }
+    case 'profile':
+      return profile()
+    case 'rooms': {
+      const i = recommend(d)
+      return {
+        title: 'Practice rooms',
+        desc: 'Pick a place to speak. You can use any room without a headset.',
+        over: '3D practice',
+        back: home,
+        style: 'grid rooms',
+        options: [
+          ...[rooms[i], ...rooms.filter((r) => r.i !== i)].map((r) =>
+            button(
+              r.name,
+              r.icon,
+              () => {
+                choose(r.i)
+                go('level')
+              },
+              r.i === i ? 'sel ' : '',
+              r.i === i
+                ? 'Suggested for you'
+                : 'Up to ' + r.max + (r.max === 1 ? ' listener' : ' listeners'),
+            ),
+          ),
+          button('Change preferences', 'SlidersHorizontal', to('profile')),
+        ],
+      }
+    }
+    case 'level':
+      return levelScreen()
+    case 'session':
+    case 'speech':
+      return recorder()
+    case 'error':
+      return {
+        title: 'Let’s try another way',
+        desc: state.problem,
+        back: toActivity,
+        options: [
+          next('Try again', toActivity, 'RotateCcw'),
+          button('Practise without mic', 'MicOff', returnPractice),
+          button('Home', 'House', home),
+        ],
+      }
+    case 'solo':
+      return {
+        title: prompt,
+        style: 'stage',
+        html: '<div id="viewport" aria-label="3D room"><div id="sceneStatus" role="status">Opening room…</div></div>',
+        over: 'Microphone off',
+        desc: 'Say your answer out loud or think it through. No recording or speech score is needed.',
+        options: [
+          next('I’ve finished', to('comfort'), 'Check'),
+          button('Back to room', 'Glasses', toActivity),
+          button('Take a break', 'Pause', home),
+        ],
+        back: toActivity,
+      }
+    case 'result':
+      return review()
+    case 'patterns':
+      return patterns()
+    case 'comfort':
+      return {
+        title: 'How did it feel?',
+        over: 'Your experience · 1 of 2',
+        desc: 'Choose the face that fits best.',
+        back: to(result ? 'result' : 'solo'),
+        options: [
+          ...options(
+            comfortWords,
+            (i) => {
+              state.comfort = i
+              go('confidence')
+            },
+            face,
+          ),
+          button('Finish without saving', 'X', home),
+        ],
+      }
+    case 'confidence':
+      return {
+        title: 'How confident did you feel?',
+        over: 'Your experience · 2 of 2',
+        desc:
+          'Choose a face to save a summary on this device.' +
+          (result ? ' Your recording will be deleted.' : ''),
+        back: to('comfort'),
+        options: [
+          ...options(
+            confidenceWords,
+            (i) => {
+              state.confidence = i
+              saveSession()
+            },
+            face,
+          ),
+          button('Finish without saving', 'X', home),
+        ],
+      }
+    case 'saved':
+      return saved()
+    case 'progress':
+      return progress()
+    case 'entry':
+      return entry()
+    case 'delete':
+      return {
+        title: 'Delete this summary?',
+        desc: 'This removes one saved session from this browser.',
+        back: to('entry'),
+        options: [
+          button('Keep it', 'X', to('entry')),
+          button(
+            'Delete',
+            'Trash2',
+            () => {
+              d.log = d.log.filter((r) => r !== state.entry)
+              state.start = 0
+              save()
+              go('progress')
+            },
+            'danger',
+          ),
+        ],
+      }
+    case 'tips':
+      return {
+        title: 'Give yourself time',
+        over: 'Speaking tips',
+        desc:
+          guidance(d.log.find((s) => s.stats)?.stats, d.focus) +
+          ' Take a break at any point. You choose your own pace.',
+        back: home,
+        options: [
+          next('Try a speech check', to('speech'), 'Mic'),
+          button('Practise alone', 'User', () => {
+            choose(0, 0)
+            people = 0
+            begin()
+          }),
+        ],
+      }
+    case 'settings':
+      return {
+        title: 'Settings',
+        desc: 'Make practice feel right for you.',
+        back: home,
+        style: 'grid',
+        options: [
+          button(user ? 'Account · ' + (user.name || user.email) : 'Sign in & cloud sync', 'UserRound', to('auth')),
+          button('Voice guide · ' + (d.auto ? 'On' : 'Off'), d.auto ? 'Volume2' : 'VolumeX', () =>
+            toggle('auto'),
+          ),
+          button('Larger text · ' + (d.large ? 'On' : 'Off'), 'Maximize', () => toggle('large')),
+          button('My preferences', 'SlidersHorizontal', to('profile')),
+          button('Speaking tips', 'HeartHandshake', to('tips')),
+          button('Install & offline', 'Download', to('install')),
+          button('Privacy & speech model', 'ShieldCheck', to('privacy')),
+          button('Clear my data', 'Trash2', to('clear')),
+        ],
+      }
+    case 'privacy':
+      return {
+        title: 'Private by design',
+        over: 'About ConSpee',
+        desc: 'The app processes your voice here. It keeps preferences, check-ins and saved summaries in this browser. Anyone using this browser profile can see them. Clear your data on a shared device.',
+        html: '<p>The experimental model had 47.68% macro F1 on 4,635 test clips. It can make mistakes. Use it for practice only. This is not a diagnosis, a clinical test or a substitute for a speech professional.</p>',
+        back: to('settings'),
+        options: [
+          button('How speech checks work', 'Info', to('about')),
+          button('Clear my data', 'Trash2', to('clear')),
+        ],
+      }
+    case 'about':
+      return {
+        title: 'How speech checks work',
+        desc: 'The EAF and ReTrace models look at 3-second clips. They can make mistakes. The original model scored 47.68% macro F1 on 4,635 test clips. Quiet gaps are sound estimates. This is for practice only, not diagnosis.',
+        back: to('privacy'),
+        options: [button('Back to settings', 'Settings', to('settings'))],
+      }
+    case 'clear':
+      return {
+        title: 'Clear all your data?',
+        desc: 'Your preferences, check-in and all saved summaries will be erased from this browser. This cannot be undone.',
+        back: to('settings'),
+        options: [
+          button('Keep my data', 'X', to('settings')),
+          button(
+            'Erase everything',
+            'Trash2',
+            async () => {
+              d = fresh()
+              state = {}
+              try {
+                localStorage.removeItem(key)
+              } catch {}
+              if (user) {
+                try {
+                  await api('/api/data', 'DELETE')
+                } catch {}
+              }
+              home()
+              notify(user ? 'Cleared your local and cloud progress.' : 'Cleared your local progress and preferences.')
+            },
+            'danger',
+          ),
+        ],
+      }
+    case 'vr':
+      return vrScreen()
+    case 'install':
+      return installScreen()
+    case 'auth':
+      return authScreen()
+  }
+}
+function authScreen() {
+  if (user) {
+    return {
+      title: user.name ? 'Hello, ' + user.name : 'Your account',
+      over: 'Cloud sync',
+      desc: 'Signed in as ' + user.email + '. Your preferences, check-ins and saved summaries sync to MongoDB Atlas. Voice recordings still stay on this device.',
+      html: `<p class="tip">${esc(syncNote || 'Synced to MongoDB Atlas')}</p>`,
+      back: home,
+      options: [
+        next('Sync now', () => syncCloud(false), 'RefreshCw'),
+        button('Sign out', 'LogOut', signOut),
+        button('Back to home', 'House', home),
+      ],
+    }
+  }
+  const isReg = authMode === 'register'
+  const tabs = `<div class="authTabs">
+    <button type="button" class="${!isReg ? 'sel' : ''}" data-a="${actions.push(button('Sign in', null, () => { authMode = 'login'; authError = ''; render(true) })) - 1}">Sign in</button>
+    <button type="button" class="${isReg ? 'sel' : ''}" data-a="${actions.push(button('Create account', null, () => { authMode = 'register'; authError = ''; render(true) })) - 1}">Create account</button>
+  </div>`
+  const form = `<form id="authForm" class="authBox">
+    ${tabs}
+    ${isReg ? '<label class="field"><span>Name (optional)</span><input name="name" type="text" autocomplete="name" maxlength="60" placeholder="Your name" /></label>' : ''}
+    <label class="field"><span>Email</span><input name="email" type="email" required autocomplete="email" placeholder="you@example.com" /></label>
+    <label class="field"><span>Password</span><input name="password" type="password" required minlength="8" autocomplete="${isReg ? 'new-password' : 'current-password'}" placeholder="At least 8 characters" /></label>
+    ${authError ? `<p class="authError" role="alert">${esc(authError)}</p>` : ''}
+    <button type="submit" class="primary" ${authBusy ? 'disabled' : ''}>${ico(isReg ? 'UserRound' : 'Lock')}<span>${authBusy ? 'Please wait…' : isReg ? 'Create account' : 'Sign in'}</span></button>
+  </form>`
+  return {
+    title: isReg ? 'Create an account' : 'Sign in to ConSpee',
+    over: 'Optional cloud sync',
+    desc: 'Save your preferences, check-ins and practice summaries to MongoDB Atlas, or continue as a guest.',
+    html: form,
+    back: home,
+    options: [button('Continue as guest', 'ArrowLeft', home)],
+  }
+}
+
+function vrScreen() {
+  const back = () => {
+    const p = state.return || 'home'
+    if (p === 'vr' || p === 'home') home()
+    else {
+      page = p
+      render(true)
+    }
+  }
+  return {
+    title: xrSupported ? 'Enter virtual reality' : '3D without a headset',
+    over: 'WebXR',
+    artwork: 2,
+    desc: xrSupported
+      ? 'Point at a button and press the trigger. Squeeze the grip to bring the panel back in front of you. Allow microphone access before entering if you want to record.'
+      : 'This browser does not currently offer immersive VR. Use the same link in a WebXR headset browser, or explore the 3D rooms on this screen.',
+    back,
+    options: xrSupported
+      ? [
+          button('Enable microphone', 'Mic', async () => {
+            try {
+              const s = await navigator.mediaDevices.getUserMedia({ audio: true })
+              s.getTracks().forEach((t) => t.stop())
+              notify('Microphone permission granted. Recording is off.')
+            } catch {
+              notify('Access unavailable. You can still practise without recording.')
+            }
+          }),
+          next(
+            world ? 'Enter VR' : 'Prepare VR',
+            async () => {
+              try {
+                if (!world) {
+                  await getWorld()
+                  render()
+                  return
+                }
+                await world.enter(() => {
+                  if (recording || busy) cancelTake()
+                  render()
+                })
+                back()
+              } catch {
+                notify('Could not open VR. Check the headset connection and try again.')
+              }
+            },
+            'Glasses',
+          ),
+        ]
+      : [next('Explore rooms', to('rooms'), 'Glasses'), button('Back', 'ChevronLeft', back)],
+  }
+}
+let offlineStatus = '',
+  downloading = false
+function installScreen() {
+  const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone
+  return {
+    title: installed ? 'ConSpee is installed' : 'Install ConSpee',
+    over: 'App & offline use',
+    back: to('settings'),
+    xrText:
+      offlineStatus ||
+      'Choose Save for offline use to download the rooms and model. Installation is available from the browser menu outside VR.',
+    desc: installed
+      ? 'You can open ConSpee from your home screen.'
+      : installEvent
+        ? 'Install ConSpee for quick access from your home screen.'
+        : 'Open the browser menu and choose Install app or Add to Home Screen. On iPhone, open in Safari and use Share, then Add to Home Screen.',
+    html:
+      '<p class="tip">' +
+      esc(offlineStatus || 'Save the speech model and all six rooms for offline practice. About 8 MB.') +
+      '</p>',
+    options: [
+      ...(installEvent && !installed
+        ? [
+            next(
+              'Install app',
+              async () => {
+                const ev = installEvent
+                installEvent = null
+                await ev.prompt()
+                render()
+              },
+              'Download',
+            ),
+          ]
+        : []),
+      button(downloading ? 'Saving…' : 'Save for offline use', 'CloudDownload', offline, 'primary'),
+      button('Home', 'House', home),
+    ],
+  }
+}
+async function offline() {
+  if (downloading) return
+  downloading = true
+  try {
+    if (!('serviceWorker' in navigator)) throw Error()
+    const r = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((_, reject) => setTimeout(reject, 6000)),
+    ])
+    const channel = new MessageChannel()
+    await new Promise((resolve, reject) => {
+      let timeout = setTimeout(reject, 90000)
+      channel.port1.onmessage = ({ data }) => {
+        if (data.done || data.error) {
+          clearTimeout(timeout)
+          data.error ? reject() : resolve()
+          return
+        }
+        offlineStatus = 'Saving files · ' + data.n + ' of ' + data.total
+        if (page === 'install') render()
+      }
+      r.active.postMessage('save-all', [channel.port2])
+    })
+    offlineStatus = 'Ready offline. All rooms and speech checks are saved on this device.'
+  } catch {
+    offlineStatus = 'Offline save failed. Check your connection, storage and browser permissions.'
+  }
+  downloading = false
+  notify(offlineStatus)
+  if (page === 'install') render()
+}
+if ('serviceWorker' in navigator)
+  navigator.serviceWorker.register('./sw.js').catch(() => {
+    offlineStatus = 'Offline features need a browser that allows service workers.'
+  })
+render()
+hydrateAuth()

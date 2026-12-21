@@ -1,0 +1,42 @@
+const urlOf=p=>new URL(p,self.registration.scope).href
+const known=new Set(assets.map(urlOf))
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+ 
+ const c=await caches.open(cacheName)
+ await c.addAll(main.map(urlOf))
+})()))
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+ const keys=await caches.keys()
+ await Promise.all(keys.filter(k=>k.startsWith('conspee-')&&k!==cacheName).map(k=>caches.delete(k)))
+ await self.clients.claim()
+})()))
+async function load(url,strict=false){
+ const c=await caches.open(cacheName)
+ const hit=await c.match(url)
+ if(hit)return hit
+ const res=await fetch(url)
+ if(res.ok&&!res.redirected){
+   try{await c.put(url,res.clone())}catch(err){if(strict)throw err}
+ }else if(strict)throw Error('Not saved')
+ return res
+}
+self.addEventListener('fetch',event=>{
+ if(event.request.method!=='GET')return
+ let url=event.request.url
+ if(event.request.mode==='navigate'&&new URL(url).pathname===new URL(self.registration.scope).pathname)url=urlOf('./index.html')
+ if(known.has(url))event.respondWith(load(url))
+})
+self.addEventListener('message',event=>{
+ if(event.data!=='save-all')return
+ const port=event.ports[0]
+ event.waitUntil((async()=>{
+   try{
+     let n=0
+     for(let i=0;i<assets.length;i+=3)await Promise.all(assets.slice(i,i+3).map(async p=>{
+       await load(urlOf(p),true)
+       port.postMessage({n:++n,total:assets.length})
+     }))
+     port.postMessage({done:true})
+   }catch{port.postMessage({error:true})}
+ })())
+})

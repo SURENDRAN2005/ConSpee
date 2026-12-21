@@ -140,7 +140,8 @@ export function createAppServer(opts = {}) {
       try {
         if (pathname === '/api/health' && req.method === 'GET') {
           await resolveDb()
-          return sendJson(res, 200, { ok: true, ...dbStatus() })
+          const { configured, connected } = dbStatus()
+          return sendJson(res, 200, { ok: true, configured, connected, revision: process.env.RENDER_GIT_COMMIT ?? null })
         }
 
         const db = await resolveDb()
@@ -295,7 +296,7 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   loadEnvFile()
   const port = Number(process.env.PORT || 8181)
-  const host = process.env.HOST || '127.0.0.1'
+  const host = process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1')
   const server = createAppServer()
 
   getDb().then((database) => {

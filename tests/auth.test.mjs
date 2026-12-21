@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createAppServer } from '../server/index.mjs'
-import { fuseUserState, rankRooms, scenarioEmbedding32, scoreScenarioMLP, selectPrompt, decideAdaptation, dualLoopDecide } from '../dist/coach.js'
+import { loadPersonal, fuseUserState, rankRooms, scenarioEmbedding32, scoreScenarioMLP, selectPrompt, decideAdaptation, dualLoopDecide } from '../dist/coach.js'
 import { summary } from '../dist/dsp.js'
 import { compute } from '../dist/checkin.js'
 import { analyse } from '../dist/audio.js'
@@ -13,6 +13,9 @@ import {
   sanitizeUserData,
   verifyPassword,
 } from '../server/security.mjs'
+
+import { readFile } from 'node:fs/promises'
+await loadPersonal(async () => (await readFile('dist/personal.f16')).buffer)
 
 // 1. Security helpers
 const pwHash = hashPassword('correct-horse-battery')

@@ -1,0 +1,158 @@
+// Every prompt can be completed without a timer or a speech score.
+export const rooms = [
+  [
+    'one-to-one',
+    'One-to-one',
+    'MessageCircle',
+    1.2,
+    -0.145,
+    56,
+    1,
+    [
+      'What is your favourite food?',
+      'Tell me your name or a name you like.',
+      'What is one thing you like to do for fun?',
+    ],
+    [
+      'Tell me about a place that makes you happy.',
+      'Describe a good day you had recently.',
+      'What would you like to learn next?',
+    ],
+    [
+      'Tell a short story and ask me a question about it.',
+      'Tell me about a choice you made and why.',
+      'Explain how you would help a new neighbour.',
+    ],
+  ],
+  [
+    'classroom',
+    'Classroom',
+    'GraduationCap',
+    1.6,
+    -0.132,
+    59,
+    12,
+    [
+      'What subject do you enjoy?',
+      'Name a book or story you like.',
+      'Ask your teacher to repeat a question.',
+    ],
+    [
+      'Tell the class about something you learned.',
+      'Describe a project you enjoyed.',
+      'Ask for help with a tricky topic.',
+    ],
+    [
+      'Teach the class a new idea with an example.',
+      'Give two reasons to learn a new skill.',
+      'Explain how you would improve your school.',
+    ],
+  ],
+  [
+    'interview',
+    'Job interview',
+    'BriefcaseBusiness',
+    1.22,
+    -0.088,
+    50,
+    3,
+    ['Please introduce yourself.', 'What is one thing you do well?', 'What kind of work do you enjoy?'],
+    [
+      'Tell us about a project you are proud of.',
+      'What skill would you like to build here?',
+      'Tell us about a time you worked in a team.',
+    ],
+    [
+      'Describe a problem you solved and what changed.',
+      'How would you handle two urgent tasks at once?',
+      'Tell us what you learned from a mistake.',
+    ],
+  ],
+  [
+    'public-speaking',
+    'Public speaking',
+    'Presentation',
+    1.62,
+    -0.212,
+    62,
+    24,
+    [
+      'Say hello to the audience.',
+      'Tell us the topic of your talk.',
+      'Thank everyone for coming today.',
+    ],
+    [
+      'Tell a short story about your home town.',
+      'Introduce a person you admire.',
+      'Tell us why a hobby matters to you.',
+    ],
+    [
+      'Describe a change you want in your community and why.',
+      'Make a case for a cause you care about.',
+      'End a talk with a short message for the audience.',
+    ],
+  ],
+  [
+    'workplace',
+    'Team meeting',
+    'Users',
+    1.23,
+    -0.083,
+    58,
+    5,
+    ['Greet your team.', 'Name one task you have today.', 'Ask a teammate for help.'],
+    [
+      'Give your team a short progress update.',
+      'Describe a challenge you have this week.',
+      'Suggest an idea for your next meeting.',
+    ],
+    [
+      'Explain a delay and propose a new plan.',
+      'Respond to a teammate who has a different idea.',
+      'Describe the trade-offs in a project decision.',
+    ],
+  ],
+  [
+    'online',
+    'Video call',
+    'Video',
+    1.21,
+    -0.063,
+    56,
+    4,
+    [
+      'Can you hear me? Say hello.',
+      'Ask me to speak a little louder.',
+      'Introduce yourself to the group.',
+    ],
+    [
+      'Tell the group what you are working on.',
+      'Describe what you want to discuss today.',
+      'Ask the group for feedback on an idea.',
+    ],
+    [
+      'Summarise a decision and name the next steps.',
+      'Guide someone through a task over a call.',
+      'Explain a change you want and invite questions.',
+    ],
+  ],
+].map(([id, name, icon, eye, pitch, fov, max, ...prompts], i) => ({
+  id,
+  name,
+  icon,
+  eye,
+  pitch,
+  fov,
+  max,
+  prompts,
+  i,
+}))
+export const levels = ['Gentle', 'Steady', 'Challenge']
+export const types = [
+  'Long sounds',
+  'Blocks',
+  'Repeated sounds',
+  'Repeated words',
+  'Extra words or sounds',
+]
+export const roles = ['Student', 'Job seeker', 'Employed', 'Teacher', 'Other']

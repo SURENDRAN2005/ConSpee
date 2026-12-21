@@ -1,4 +1,6 @@
 import paths from './symbols.js'
+import { topicOf } from './questions.js'
+import { reportHtml, sessionCsv } from './report.js'
 import { Take, warm, dispose, play, silence } from './audio.js'
 import {
   rooms,
@@ -9,7 +11,10 @@ import {
   rankRooms,
   selectPrompt,
   initial,
-  adapt,
+  loadPersonal,
+  fuseUserState,
+  loadQuestions,
+  question,
   decideAdaptation,
   dualLoopDecide,
   guidance,
@@ -59,6 +64,7 @@ let page = 'home',
   people = 0,
   turn = 0,
   prompt = '',
+  promptSource = '',
   result = null,
   world,
   pendingWorld
@@ -334,6 +340,9 @@ function go(p) {
     warm()
   }
   if (p === 'rooms') getWorld().catch(() => {})
+  if (p === 'rooms' || p === 'simulator') loadQuestions().then(() => {
+    if (page === 'simulator' && $('#simOut')) $('#simOut').innerHTML = simResultHtml(state.sim)
+  })
   if (p === 'profile') state = { step: 0 }
   if (p === 'progress' && lastPage !== 'entry') state.start = 0
   if (p === 'vr') {
@@ -424,6 +433,8 @@ document.addEventListener('input', (e) => {
       speech: Number(fd.get('speech') ?? 70),
       anxiety: Number(fd.get('anxiety') ?? 4),
       confidence: Number(fd.get('confidence') ?? 6),
+      participation: Number(fd.get('participation') ?? 7),
+      preference: fd.get('preference') || 'same',
     }
     const out = $('#simOut')
     if (out) out.innerHTML = simResultHtml(state.sim)
@@ -435,6 +446,10 @@ document.addEventListener('input', (e) => {
   }
 })
 document.addEventListener('submit', (e) => {
+  if (e.target?.id === 'feedback' || e.target?.id === 'simForm') {
+    e.preventDefault()
+    return
+  }
   if (e.target?.id === 'authForm') {
     e.preventDefault()
     submitAuth(e.target)
@@ -442,6 +457,7 @@ document.addEventListener('submit', (e) => {
     e.preventDefault()
     const val = String(new FormData(e.target).get('note') || '').trim().slice(0, 1000)
     d.note = val
+    $('.printNote').textContent = val
     save()
     notify('Saved clinician & practice note.')
   }
@@ -497,14 +513,19 @@ function choose(i, lv = initial(d, i)) {
   level = lv
   turn = 0
   mode = 'room'
+  loadQuestions()
   practiceActive = true
   people = Math.min(room.max, [1, Math.max(2, Math.ceil(room.max / 2)), room.max][lv])
   getWorld().catch(() => {})
   warm()
 }
-function begin() {
+function begin(preview) {
   const old = d.log.filter((x) => x.room === room.i && x.level === level).length
-  prompt = selectPrompt(d, room.i, level, old + turn)
+  if (turn === 0) state.seen = []
+  else state.seen.push(prompt)
+  const current = preview?.source ? preview : question(d, room.i, level, old + turn, state.seen)
+  prompt = current.text
+  promptSource = current.source
   pcm = null
   result = null
   go('session')
@@ -576,7 +597,7 @@ function check() {
   return {
     title,
     over: 'Check in · ' + (state.step + 1) + ' of 4',
-    desc: state.step === 0 ? 'Your answers stay in this browser. Skip any question you prefer.' : '',
+    desc: state.step === 0 ? 'You can skip any question. Saved answers sync when signed in.' : '',
     back: () => {
       if (state.step) {
         state.step--
@@ -628,25 +649,13 @@ function finishCheck() {
     scenario: scenarioKey,
     anxiety: anxietyMap,
   })
-  const aff = x.domains.affective?.mean
-  const beh = x.domains.behavioral?.mean
-  const cog = x.domains.cognitive?.mean
-  const bab =
-    aff != null || beh != null || cog != null
-      ? {
-          'SSC-ER': aff != null ? Math.round(aff * 25) : null,
-          'SSC-SD': ex.scenarioAnxiety != null ? Math.round(ex.scenarioAnxiety * 10) : null,
-          BCL: beh != null ? Math.round(beh * 25) : null,
-          BigCAT: cog != null ? Math.round(cog * 25) : null,
-        }
-      : null
   d.check = {
     ...a,
     domains: x.domains,
     ratings: x.ratings,
     scenario_anxiety: x.scenario_anxiety,
-    bab,
-    profile64: x.fusion.profile64,
+    available: x.fusion.available,
+    profile64: x.fusion.available ? x.fusion.profile64 : null,
     gentle:
       !!x.suggestion.level ||
       Object.values(x.domains).some((v) => v.mean >= 3) ||
@@ -743,7 +752,7 @@ function profile() {
   }
   return {
     title,
-    desc: 'Optional. Your choices stay in this browser.',
+    desc: 'Optional. Your choices sync to your account when signed in.',
     over: 'Your preferences · ' + (state.step + 1) + ' of 4',
     back: () => {
       if (state.step) {
@@ -757,7 +766,7 @@ function profile() {
 }
 function recorder() {
   const inRoom = page === 'session'
-  const sub = inRoom ? room.name + ' · ' + levels[level] : 'Speech check'
+  const sub = inRoom ? room.name + ' · ' + levels[level] + ' · ' + promptSource : 'Speech check'
   const tip = inRoom
     ? 'Drag to look around. Speak when you’re ready.'
     : 'Answer the question or talk about anything you like for 3 to 60 seconds. Only you can hear your recording.'
@@ -885,7 +894,7 @@ function metrics(r) {
   const items = [
     [r.seconds.toFixed(1) + 's', 'Recorded'],
     [r.quiet.toFixed(1) + 's', 'Pause time'],
-    [(r.eventSeconds ?? 0).toFixed(1) + 's', 'Event time'],
+    [r.windows ? (r.flagged * 3) + 's' : '—', 'Flagged clips'],
     [r.rate ? r.rate + '/min' : '—', 'Speaking rate'],
   ]
   if (r.syllables) items.push([r.estSS + '%', 'Est. %SS'])
@@ -911,7 +920,7 @@ function speechOutputsHtml(r) {
     ['Block', c[1] + (c[1] === 1 ? ' clip' : ' clips')],
     ['Interjection', c[4] + (c[4] === 1 ? ' clip' : ' clips')],
     ['Affected clip %', pct],
-    ['Event duration', (r.eventSeconds ?? 0).toFixed(1) + 's'],
+    ['Event duration', 'Unavailable with clip-level scoring'],
     ['Pause duration (VAD)', r.quiet.toFixed(1) + 's (' + r.gaps + ' gaps)'],
     ['Speaking rate', r.rate ? r.rate + ' syl/min (' + r.syllables + ' est. syl)' : '—'],
     ['Est. %SS (rough)', r.syllables ? r.estSS + '% (' + (r.estStuttered ?? 0) + '/' + r.syllables + ')' : '—'],
@@ -926,7 +935,7 @@ function review() {
     desc =
       flagsText(r) +
       ' Each clip is 3 seconds. Pause-preserving VAD keeps internal pauses for block detection. Rough practice estimate, not a clinical diagnosis.'
-  const summaryText = `Sound rep: ${r.counts?.[2] || 0}, Word rep: ${r.counts?.[3] || 0}, Prolongation: ${r.counts?.[0] || 0}, Block: ${r.counts?.[1] || 0}, Interjection: ${r.counts?.[4] || 0}. Pause ${r.quiet.toFixed(1)}s, Event ${(r.eventSeconds ?? 0).toFixed(1)}s, Rate ${r.rate || 0} syl/min, Est %SS ${r.estSS || 0}%.`
+  const summaryText = `Sound rep: ${r.counts?.[2] || 0}, Word rep: ${r.counts?.[3] || 0}, Prolongation: ${r.counts?.[0] || 0}, Block: ${r.counts?.[1] || 0}, Interjection: ${r.counts?.[4] || 0}. Pause ${r.quiet.toFixed(1)}s, Rate ${r.rate || 0} syl/min, Est %SS ${r.estSS || 0}%.`
   return {
     title: 'Your speech check',
     over: mode === 'room' ? room.name : 'Recording complete',
@@ -991,68 +1000,96 @@ function toActivity() {
   result = pcm = null
   go(mode === 'room' ? 'session' : 'speech')
 }
-function saveSession() {
-  const prior = d.log.find((x) => x.room === (mode === 'room' ? room.i : null) && x.stats)?.stats
+function ratings() {
+  const scale = (name, label, low, high) =>
+    `<label class="field"><span>${label}</span><select name="${name}">
+    <option value="">Skip this rating</option>${Array.from({ length: 11 }, (_, n) =>
+      `<option value="${n}">${n}${n === 0 ? ' · ' + low : n === 10 ? ' · ' + high : ''}</option>`).join('')}
+    </select></label>`
+  const yesNo = (name, label) =>
+    `<label class="field"><span>${label}</span><select name="${name}">
+    <option value="">Skip this question</option><option value="yes">Yes</option><option value="no">No</option></select></label>`
+  return {
+    title: 'How did this turn go?',
+    over: 'Your experience · 3 of 3',
+    desc: 'These details are optional. Choose what feels right for your next turn.',
+    back: to('confidence'),
+    html: `<form id="feedback" class="reportCard feedback">
+      ${scale('anxiety', 'How anxious did you feel?', 'Calm', 'Very anxious')}
+      ${scale('confidence10', 'Confidence in sharing your idea', 'Unsure', 'Very confident')}
+      ${scale('participation', 'How much did you take part?', 'Very little', 'As much as I wanted')}
+      ${yesNo('completed', 'Did you finish what you wanted to say?')}
+      ${yesNo('avoidance', 'Did you hold back something you wanted to say?')}
+      ${mode === 'room' ? `<label class="field"><span>What did you talk about?</span>
+        <input id="answerHint" maxlength="160" autocomplete="off" placeholder="A few words, such as my project" />
+        <small>Optional. Only a matching topic is kept for a follow-up. Your words stay out of the summary.</small>
+      </label>` : ''}
+    </form><p class="tip">${user ? 'Your summary syncs to your account.' : 'Your summary stays in this browser.'}
+    ${result ? ' Your recording will be discarded.' : ''} Choose an option below to save.</p>`,
+    options: [
+      next('Keep this pace', () => saveSession('same')),
+      button('Go easier', 'Flower2', () => saveSession('easier')),
+      ...(mode === 'room' && level < 2 ? [button('I’m open to a challenge', 'Sparkles', () => saveSession('more'))] : []),
+      button('Save and pause', 'Pause', () => saveSession('pause')),
+      button('Finish without saving', 'X', home),
+    ],
+  }
+}
+
+function saveSession(preference) {
+  const form = new FormData($('#feedback'))
+  const rating = k => form.get(k) ? Number(form.get(k)) : null
+  const answer = k => form.get(k) ? form.get(k) === 'yes' : null
+  const details = {
+    anxiety: rating('anxiety'), confidence10: rating('confidence10'),
+    participation: rating('participation'), completed: answer('completed'),
+    avoidance: answer('avoidance'), preference,
+  }
+  const topic = topicOf($('#answerHint')?.value || '')
+  const currentRoom = mode === 'room' ? room.i : null
+  const prior = d.log.find(x => x.room === currentRoom && x.stats?.windows && !x.stats.failed)?.stats
   const current = mode === 'room' ? level : 0
   const decision = decideAdaptation(current, state.comfort, state.confidence, result, prior, {
-    prevState: d.userState,
+    ...details, prevState: d.log[0]?.memory,
   })
-  state.next = decision.next
   state.decision = decision
-  if (decision.userState) d.userState = decision.userState
   const stats = result ? { ...result, timeline: undefined } : null
   d.log.unshift({
-    at: Date.now(),
-    room: mode === 'room' ? room.i : null,
-    level: current,
-    comfort: state.comfort,
-    confidence: state.confidence,
-    next: state.next,
-    stats,
-    stress: d.check?.stress ?? null,
+    at: Date.now(), room: currentRoom, level: current, prompt, topic, ...details,
+    comfort: state.comfort, confidence: state.confidence, next: decision.next,
+    action: decision.action, memory: decision.userState, stats, stress: d.check?.stress ?? null,
   })
   d.log = d.log.slice(0, 200)
+  delete d.userState
   save()
-  pcm = null
-  result = null
+  pcm = result = null
   turn = 0
+  state.preview = mode === 'room' && !decision.paused ? question(d, room.i, decision.next) : null
   go('saved')
 }
 function saved() {
   const { next: lv, stats } = d.log[0]
-  const desc =
-    state.comfort === 0
-      ? 'You can take a break now. A shorter question is always an option.'
-      : guidance(stats, d.focus)
   const dec = state.decision
   return {
     title: persist ? 'Practice saved' : 'Practice complete',
-    desc: dec ? dec.action + '. ' + dec.reason + ' ' + desc : desc,
+    desc: dec.action + '. ' + dec.reason,
     over: 'Your progress',
     artwork: 3,
-    html:
-      '<p class="tip">Only your summary is kept.' +
-      (stats ? ' Your recording has been discarded.' : '') +
-      '</p>',
+    html: (state.preview ? `<div class="reportCard followup"><small>Next question · ${levels[lv]}</small>
+      <strong>${esc(state.preview.text)}</strong></div>` : '') +
+      (stats ? '<p class="tip">Your recording has been discarded.</p>' : ''),
     options: [
-      ...(mode === 'room'
-        ? [
-            next(
-              'Next · ' + levels[lv],
-              () => {
-                if (lv !== level) {
-                  level = lv
-                  people = Math.min(people, [1, Math.ceil(room.max / 2), room.max][level])
-                }
-                begin()
-              },
-              'Play',
-            ),
-            button('Choose a level', 'SlidersHorizontal', to('level')),
-          ]
-        : [next('Try a practice room', to('rooms'), 'Glasses')]),
+      ...(dec.paused ? [next('Take a break', home, 'Pause')] :
+        mode === 'room' ? [
+          next('Next · ' + levels[lv], () => {
+            level = lv
+            people = Math.min(people, [1, Math.ceil(room.max / 2), room.max][level])
+            begin(state.preview)
+          }, 'Play'),
+          button('Choose a level', 'SlidersHorizontal', to('level')),
+        ] : [next('Try a practice room', to('rooms'), 'Glasses')]),
       button('My progress', 'ChartNoAxesColumn', to('progress')),
-      button('Take a break', 'Pause', home),
+      ...(!dec.paused ? [button('Take a break', 'Pause', home)] : []),
     ],
   }
 }
@@ -1133,7 +1170,6 @@ function progress() {
           ]
         : []),
       ...(n ? [button('Progress report & clinician review', 'MessageSquareText', to('report'))] : []),
-      ...(n ? [button('Download CSV', 'Download', download)] : []),
       next('Start practice', quick, 'Play'),
     ],
   }
@@ -1152,7 +1188,11 @@ function entry() {
     desc,
     over: date(r.at),
     back: to('progress'),
-    html: (s ? metrics(s) : '') + '<p>' + guidance(s, d.focus) + '</p>',
+    html: (s ? metrics(s) : '') + (r.prompt ? '<p class="tip">' + esc(r.prompt) + '</p>' : '') +
+      '<p>' + esc([r.action, r.anxiety != null ? 'Anxiety ' + r.anxiety + '/10' : '',
+        r.confidence10 != null ? 'Confidence ' + r.confidence10 + '/10' : '',
+        r.participation != null ? 'Participation ' + r.participation + '/10' : ''].filter(Boolean).join(' · ')) +
+      '</p><p>' + guidance(s, d.focus) + '</p>',
     xrText:
       desc +
       ' ' +
@@ -1175,35 +1215,7 @@ function entry() {
   }
 }
 function download() {
-  const rows = d.log.map((r) => {
-    const x = r.stats
-    return [
-      new Date(r.at).toISOString(),
-      r.room == null ? 'Speech check' : rooms[r.room].name,
-      levels[r.level],
-      comfortWords[r.comfort],
-      confidenceWords[r.confidence],
-      r.stress,
-      x?.seconds.toFixed(2),
-      x?.gaps,
-      x?.quiet,
-      x?.windows,
-      x?.flagged,
-      ...(x?.counts || Array(5).fill('')),
-      levels[r.next],
-    ].join(',')
-  })
-  const blob = new Blob(
-    [
-      [
-        'Time UTC,Activity,Pace,Comfort,Confidence,Reported nervousness,Seconds,Quiet gaps,Quiet seconds,Scored clips,Possibly flagged clips,' +
-          types.join(',') +
-          ',Next pace',
-        ...rows,
-      ].join('\r\n'),
-    ],
-    { type: 'text/csv;charset=utf-8' },
-  )
+  const blob = new Blob([sessionCsv(d.log, comfortWords, confidenceWords)], { type: 'text/csv;charset=utf-8' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
   a.download = 'ConSpee-progress.csv'
@@ -1255,16 +1267,10 @@ function screen() {
       const scenAnx = a.scenario_anxiety?.[S[d.goal ?? 0]]
       if (scenAnx != null) extraBits.push('Scenario anxiety: ' + scenAnx + '/10')
       if (a.ratings?.impact != null) extraBits.push('Impact: ' + a.ratings.impact + '/10')
-      const babBits = a.bab
-        ? Object.entries(a.bab)
-            .filter(([, v]) => v != null)
-            .map(([k, v]) => k + ': ' + v + '/100')
-        : []
       const profileHtml = state.extended
         ? '<p class="tip">Psychological profile (personalization only)<br>' +
           vals +
           (extraBits.length ? '<br>' + extraBits.join(' · ') : '') +
-          (babBits.length ? '<br>BAB profile · ' + babBits.join(' · ') : '') +
           '</p>'
         : ''
       return {
@@ -1300,12 +1306,12 @@ function screen() {
       const top = ranked[0].i
       return {
         title: 'Practice rooms',
-        desc: 'Ranked for your goals and comfort. You can use any room without a headset.',
+        desc: 'Choose any room. Match scores reflect your goals, comfort and recent practice. They are suggestions, not probabilities.',
         over: '3D practice',
         back: home,
         style: 'grid rooms',
         options: [
-          ...ranked.map(({ i, pct }) => {
+          ...ranked.map(({ i, pct, reason }) => {
             const r = rooms[i]
             return button(
               r.name,
@@ -1315,11 +1321,7 @@ function screen() {
                 go('level')
               },
               r.i === top ? 'sel ' : '',
-              (r.i === top ? 'Best match · ' : '') +
-                pct +
-                '% match · up to ' +
-                r.max +
-                (r.max === 1 ? ' listener' : ' listeners'),
+              pct + '% match · ' + reason,
             )
           }),
           button('Change preferences', 'SlidersHorizontal', to('profile')),
@@ -1363,7 +1365,7 @@ function screen() {
     case 'comfort':
       return {
         title: 'How did it feel?',
-        over: 'Your experience · 1 of 2',
+        over: 'Your experience · 1 of 3',
         desc: 'Choose the face that fits best.',
         back: to(result ? 'result' : 'solo'),
         options: [
@@ -1381,23 +1383,23 @@ function screen() {
     case 'confidence':
       return {
         title: 'How confident did you feel?',
-        over: 'Your experience · 2 of 2',
-        desc:
-          'Choose a face to save a summary on this device.' +
-          (result ? ' Your recording will be deleted.' : ''),
+        over: 'Your experience · 2 of 3',
+        desc: 'Choose a face. You can add a rating and an optional topic next.',
         back: to('comfort'),
         options: [
           ...options(
             confidenceWords,
             (i) => {
               state.confidence = i
-              saveSession()
+              go('ratings')
             },
             face,
           ),
           button('Finish without saving', 'X', home),
         ],
       }
+    case 'ratings':
+      return ratings()
     case 'saved':
       return saved()
     case 'progress':
@@ -1407,7 +1409,7 @@ function screen() {
     case 'delete':
       return {
         title: 'Delete this summary?',
-        desc: 'This removes one saved session from this browser.',
+        desc: 'This removes the summary from this browser and syncs the change if signed in.',
         back: to('entry'),
         options: [
           button('Keep it', 'X', to('entry')),
@@ -1454,6 +1456,7 @@ function screen() {
           ),
           button('Larger text · ' + (d.large ? 'On' : 'Off'), 'Maximize', () => toggle('large')),
           button('My preferences', 'SlidersHorizontal', to('profile')),
+          button('How practice adapts', 'Info', to('personalization')),
           button('Adaptive difficulty simulator', 'Gauge', to('simulator')),
           button('Psychological profile', 'Heart', () => {
             state = {
@@ -1480,7 +1483,7 @@ function screen() {
       return {
         title: 'Private by design',
         over: 'About ConSpee',
-        desc: 'The app processes your voice here. It keeps preferences, check-ins and saved summaries in this browser. Anyone using this browser profile can see them. Clear your data on a shared device.',
+        desc: 'Audio and question generation stay on this device. Preferences, check-ins, notes and summaries stay in this browser and sync to your account when signed in. Sign out on shared devices.',
         html: '<p>The experimental model had 47.68% macro F1 on 4,635 test clips. It can make mistakes. Use it for practice only. This is not a diagnosis, a clinical test or a substitute for a speech professional.</p>',
         back: to('settings'),
         options: [
@@ -1498,7 +1501,7 @@ function screen() {
     case 'clear':
       return {
         title: 'Clear all your data?',
-        desc: 'Your preferences, check-in and all saved summaries will be erased from this browser. This cannot be undone.',
+        desc: 'Your preferences, check-in, notes and saved summaries will be erased from this browser and your signed-in account. This cannot be undone.',
         back: to('settings'),
         options: [
           button('Keep my data', 'X', to('settings')),
@@ -1531,196 +1534,138 @@ function screen() {
       return authScreen()
     case 'report':
       return reportScreen()
+    case 'personalization':
+      return personalization()
     case 'simulator':
       return simulatorScreen()
   }
 }
+function personalization() {
+  const fusion = fuseUserState(d)
+  const labels = ['Speech', 'Check-in', 'Preferences', 'Practice history']
+  const weights = Object.values(fusion.alpha)
+  const top = rankRooms(d)[0]
+  return {
+    title: 'How practice adapts',
+    over: 'ANSIT-Net · Research prototype',
+    desc: 'Your preferences, check-in and saved turns help shape practice. You can skip questions, change pace or pause.',
+    back: to('settings'),
+    html: `<div class="reportGrid">
+      <section class="reportCard">
+        <h3>What shapes your next question</h3>
+        <p>${fusion.trained ? 'The fusion model combines the inputs below into a 128-value profile.' :
+          'Showing rule weights while the fusion model is unavailable.'} Missing sources are left out.</p>
+        ${labels.map((label, i) => `<div class="weightRow"><span>${label}</span>
+          <meter min="0" max="1" value="${weights[i]}" aria-label="${label} weight"></meter>
+          <span>${weights[i] ? Math.round(100 * weights[i]) + '%' : 'Missing'}</span></div>`).join('')}
+        <small>These are relative input weights. They do not measure speech severity, anxiety or progress.</small>
+      </section>
+      <section class="reportCard">
+        <h3>Choosing a room</h3>
+        <p>Current suggestion · <strong>${esc(rooms[top.i].name)}</strong> · ${esc(top.reason)}</p>
+        <p>Practice rules rank six rooms for your goals and comfort. The experimental neural ranker is reserved for comparison.</p>
+      </section>
+      <section class="reportCard">
+        <h3>Asking a follow-up</h3>
+        <p>A small four-layer Transformer runs here. It chooses words within prompts for your role, room and pace. A hint about your last answer can guide the topic. The practice bank is available while the model loads.</p>
+      </section>
+      <section class="reportCard">
+        <h3>Changing the pace</h3>
+        <p>A recurrent model tracks your turns. Moving up requires your agreement, comfort and participation. Fewer flagged clips alone cannot move you up.</p>
+        <small>Personalization uses simulated examples and project prompts. These tools and questions still need clinical review.</small>
+      </section>
+    </div>`,
+    options: [
+      next('Try the simulator', to('simulator'), 'Gauge'),
+      button('Change preferences', 'SlidersHorizontal', to('profile')),
+    ],
+  }
+}
+
+function simulation(sim) {
+  return dualLoopDecide({ ...sim, speechPerf: sim.speech / 100, comfort: 2,
+    completed: true, avoidance: false, prevState: d.log[0]?.memory })
+}
 function simResultHtml(sim) {
-  const out = dualLoopDecide({
-    level: sim.level,
-    speechPerf: sim.speech / 100,
-    anxiety: sim.anxiety,
-    confidence: sim.confidence,
-    prevState: d.userState,
-  })
-  const nextPrompt = selectPrompt(d, sim.room, out.next, 0)
-  return `<div class="reportCard">
-    <h3>Controller decision: ${esc(out.action)}</h3>
-    <p>${esc(out.reason)}</p>
-    <p><strong>Next level:</strong> ${esc(levels[out.next])} · <strong>Next activity:</strong> ${esc(nextPrompt)}</p>
-    <p><small>Softmax weights · Reduce ${out.probs.reduce}% · Maintain ${out.probs.maintain}% · Increase ${out.probs.increase}% · Pause ${out.probs.pause}%</small></p>
+  const out = simulation(sim)
+  const activity = out.paused ? 'Take a break before trying another turn.' :
+    levels[out.next] + ' · ' + selectPrompt(d, sim.room, out.next)
+  return `<div class="reportCard"><h3>${esc(out.action)}</h3>
+    <p>${esc(out.reason)}</p><strong>${esc(activity)}</strong>
+    ${out.probs ? `<small>Experimental model weights · Reduce ${out.probs.reduce}% · Maintain ${out.probs.maintain}% · Increase ${out.probs.increase}% · Pause ${out.probs.pause}%</small>` : ''}
   </div>`
 }
 function simulatorScreen() {
-  const sim = (state.sim = state.sim || {
-    room: 2,
-    level: 1,
-    speech: 70,
-    anxiety: 4,
-    confidence: 6,
-  })
-  const html = `<form id="simForm" class="reportGrid">
-    <label class="field"><span>Scenario</span>
-      <select name="room">${rooms
-        .map((r) => `<option value="${r.i}" ${r.i === sim.room ? 'selected' : ''}>${esc(r.name)}</option>`)
-        .join('')}</select>
-    </label>
-    <label class="field"><span>Current level</span>
-      <select name="level">${levels
-        .map((l, idx) => `<option value="${idx}" ${idx === sim.level ? 'selected' : ''}>${esc(l)}</option>`)
-        .join('')}</select>
-    </label>
-    <label class="field"><span>Speech task performance: <strong data-sim-val="speech">${sim.speech}%</strong></span>
-      <input name="speech" type="range" min="0" max="100" step="5" value="${sim.speech}" />
-    </label>
-    <label class="field"><span>Self-reported anxiety: <strong data-sim-val="anxiety">${sim.anxiety}/10</strong></span>
-      <input name="anxiety" type="range" min="0" max="10" step="1" value="${sim.anxiety}" />
-    </label>
-    <label class="field"><span>Self-reported confidence: <strong data-sim-val="confidence">${sim.confidence}/10</strong></span>
-      <input name="confidence" type="range" min="0" max="10" step="1" value="${sim.confidence}" />
-    </label>
-  </form>
-  <div id="simOut">${simResultHtml(sim)}</div>
-  <p class="tip">Illustrative prototype. The controller never increases difficulty solely because stuttering frequency decreases—comfort and willingness matter equally.</p>`
+  const sim = state.sim ??= { room: 2, level: 1, speech: 70, anxiety: 4,
+    confidence: 6, participation: 7, preference: 'more' }
+  const select = (name, label, choices) =>
+    `<label class="field"><span>${label}</span><select name="${name}">${choices.map(
+      ([v, text]) => `<option value="${v}" ${sim[name] === v ? 'selected' : ''}>${esc(text)}</option>`,
+    ).join('')}</select></label>`
+  const slider = (key, text, max) =>
+    `<label class="field"><span>${text} · <strong data-sim-val="${key}">${sim[key]}${max === 100 ? '%' : '/10'}</strong></span>
+      <input name="${key}" type="range" min="0" max="${max}" step="${max === 100 ? 5 : 1}" value="${sim[key]}" /></label>`
   return {
     title: 'Adaptive difficulty simulator',
-    over: 'Module 6 · Dual-Loop Controller',
-    desc: 'Adjust speech performance and psychological ratings to see how the Dual-Loop GRU + Softmax controller adapts difficulty.',
-    html,
+    over: 'Practice settings',
+    desc: 'Try different ratings for a completed, comfortable turn with no avoidance. These examples won’t change your history.',
+    html: `<form id="simForm" class="reportCard feedback">
+      ${select('room', 'Scenario', rooms.map(r => [r.i, r.name]))}
+      ${select('level', 'Current level', levels.map((name, i) => [i, name]))}
+      ${slider('speech', 'Speech task performance', 100)}
+      ${slider('anxiety', 'Anxiety', 10)}
+      ${slider('confidence', 'Confidence', 10)}
+      ${slider('participation', 'Participation', 10)}
+      ${select('preference', 'What would you like next?', [['same', 'Keep this pace'], ['more', 'Open to a challenge'], ['easier', 'Go easier'], ['pause', 'Pause']])}
+    </form><div id="simOut" aria-live="polite">${simResultHtml(sim)}</div>
+    <p class="tip">These thresholds are experimental and have no clinical validation. Moving up requires willingness, comfort and participation.</p>`,
     back: to('settings'),
     options: [
-      next(
-        'Try this activity',
-        () => {
-          const out = dualLoopDecide({
-            level: sim.level,
-            speechPerf: sim.speech / 100,
-            anxiety: sim.anxiety,
-            confidence: sim.confidence,
-          })
-          choose(sim.room, out.next)
-          begin()
-        },
-        'Play',
-      ),
+      next('Try this activity', () => {
+        const current = state.sim
+        const out = simulation(current)
+        if (out.paused) return notify('Take a break. Change the settings when you feel ready.')
+        choose(current.room, out.next)
+        begin()
+      }, 'Play'),
       button('Back to settings', 'Settings', to('settings')),
     ],
   }
 }
 function reportScreen() {
-  const n = d.log.length
-  const totalSec = Math.round(d.log.reduce((a, b) => a + (b.stats?.seconds || 0), 0))
-  const recent = d.log.slice(0, 8).reverse()
-  const speechLogs = recent.filter((s) => s.stats?.windows)
-  const clipPcts = speechLogs.map((s) => Math.round((s.stats.flagged * 100) / s.stats.windows))
-  const clipDelta = clipPcts.length >= 2 ? clipPcts.at(-1) - clipPcts[0] : null
-  const avgFlagged = clipPcts.length
-    ? Math.round(clipPcts.reduce((a, b) => a + b, 0) / clipPcts.length)
-    : null
-  const paced = d.log.filter((s) => s.stats?.rate)
-  const avgPace = paced.length
-    ? Math.round(paced.reduce((a, b) => a + b.stats.rate, 0) / paced.length)
-    : null
-  const confPts = recent.map((s) => Math.round((s.confidence ?? 1) * 4 + 1))
-  const confDelta = confPts.length >= 2 ? confPts.at(-1) - confPts[0] : null
-  const anxPts = recent.map((s) => (s.comfort === 0 ? 8 : s.comfort === 1 ? 5 : 2))
-  const anxDelta = anxPts.length >= 2 ? anxPts.at(-1) - anxPts[0] : null
-
-  const speechChart = clipPcts.length
-    ? `<div class="chart">${clipPcts
-        .map((p, i) => `<i style="height:${Math.max(12, Math.min(100, p))}%" title="S${i + 1}: ${p}%"></i>`)
-        .join('')}</div><small>Affected clip % · S1–S${clipPcts.length}</small>`
-    : '<p>Complete a speech check to see affected clip % trends.</p>'
-
-  const psychChart = recent.length
-    ? `<div class="chart dualChart">${recent
-        .map((s, i) => {
-          const c = Math.round(((s.confidence ?? 1) * 4 + 1) * 10)
-          const a = (s.comfort === 0 ? 8 : s.comfort === 1 ? 5 : 2) * 10
-          return `<span class="barPair" title="S${i + 1}: Confidence ${c / 10}/10, Strain ${a / 10}/10"><i class="barConf" style="height:${c}%"></i><i class="barAnx" style="height:${a}%"></i></span>`
-        })
-        .join('')}</div><small>Confidence (purple) &amp; Strain/Anxiety (coral) · S1–S${recent.length}</small>`
-    : '<p>Complete a session to see psychological progress.</p>'
-
-  const topRoom = rankRooms(d)[0]
-  const recName = rooms[topRoom.i].name + ' (' + topRoom.pct + '% match)'
-  const recTip = guidance(d.log.find((s) => s.stats)?.stats, d.focus)
-  const scenarios = rooms
-    .map((r) => {
-      const items = d.log.filter((s) => s.room === r.i)
-      if (!items.length) return null
-      const status = items.length >= 2 || (items[0].comfort ?? 0) >= 2 ? 'Completed' : 'In progress'
-      const conf = Math.round(
-        (items.reduce((a, b) => a + (b.confidence ?? 1), 0) / (items.length * 2)) * 100,
-      )
-      return `<li><strong>${esc(r.name)}</strong><span>${status} · ${items.length} ${items.length === 1 ? 'session' : 'sessions'} · ${conf}% confidence</span></li>`
-    })
-    .filter(Boolean)
-    .join('')
-  const domText = d.check?.domains
-    ? ['affective', 'behavioral', 'cognitive']
-        .map((k, idx) => {
-          const m = d.check.domains[k]?.mean
-          return m != null ? ['Affective', 'Behavioral', 'Cognitive'][idx] + ': ' + m + '/4' : null
-        })
-        .filter(Boolean)
-        .join(' · ')
-    : ''
-  const scenKey = S[d.goal ?? 0]
-  const scenAnx = d.check?.scenario_anxiety?.[scenKey]
-  const babText = d.check?.bab
-    ? Object.entries(d.check.bab)
-        .filter(([, v]) => v != null)
-        .map(([k, v]) => k + ': ' + v + '/100')
-        .join(' · ')
-    : ''
-  const psychParts = d.check
-    ? [
-        d.check.stress ? 'Felt nervous' : 'Felt steady',
-        d.check.avoid ? 'Some avoidance' : 'Low avoidance',
-        'Confidence: ' + confidenceWords[d.check.confidence ?? 1],
-        d.check.ratings?.participation != null
-          ? 'Participation: ' + d.check.ratings.participation + '/10'
-          : null,
-        scenAnx != null ? 'Scenario anxiety: ' + scenAnx + '/10' : null,
-        d.check.ratings?.impact != null ? 'Impact: ' + d.check.ratings.impact + '/10' : null,
-        domText || null,
-        babText ? 'BAB (' + babText + ')' : null,
-      ].filter(Boolean)
-    : []
-  const psychSummary = psychParts.length ? psychParts.join(' · ') : 'No check-in recorded yet.'
-  const html = `<div class="metrics kpiRow">
-    <div><strong>${clipDelta != null ? (clipDelta > 0 ? '+' : '') + clipDelta + ' pp' : avgFlagged != null ? avgFlagged + '%' : '—'}</strong>Affected clips</div>
-    <div><strong>${confDelta != null ? (confDelta > 0 ? '+' : '') + confDelta + ' pts' : confPts.length ? confPts.at(-1) + '/10' : '—'}</strong>Confidence</div>
-    <div><strong>${anxDelta != null ? (anxDelta > 0 ? '+' : '') + anxDelta + ' pts' : anxPts.length ? anxPts.at(-1) + '/10' : '—'}</strong>Anxiety / strain</div>
-    <div><strong>${n}</strong>Sessions</div>
-  </div>
-  <div class="reportGrid">
-    <div class="reportCard"><h3>Speech progress – Affected clip percentage</h3>${speechChart}<p>${totalSec}s recorded${avgPace ? ` · ~${avgPace} syllables/min` : ''}</p></div>
-    <div class="reportCard"><h3>Psychological progress</h3>${psychChart}<p>${esc(psychSummary)}</p></div>
-    <div class="reportCard"><h3>Scenario-wise performance</h3>${scenarios ? `<ul class="reportList">${scenarios}</ul>` : '<p>No practice rooms completed yet.</p>'}</div>
-    <div class="reportCard"><h3>Recommendations</h3><p>Suggested next: <strong>${esc(recName)}</strong>. ${esc(recTip)}</p></div>
-    <form id="noteForm" class="reportCard"><h3>Clinician / personal feedback</h3>
-      <textarea name="note" rows="3" maxlength="1000" placeholder="Add clinician review notes or personal reflections (saved with your account)...">${esc(d.note || '')}</textarea>
-      <button type="submit" class="primary">${ico('Save')}<span>Save note</span></button>
-    </form>
-    <label class="reportCard consentRow"><input type="checkbox" id="shareConsent" ${state.consent ? 'checked' : ''} onchange="window._conspeeConsent=this.checked" /><span>I consent to export or share this summary for clinician review. (Practice support only, not clinical diagnosis.)</span></label>
-  </div>`
+  function withConsent(action) {
+    return () => {
+      const consent = $('#shareConsent')
+      if (!consent?.checked) {
+        notify('Please tick the consent box before exporting.')
+        consent?.focus()
+        return
+      }
+      consent.checked = false
+      action()
+    }
+  }
   return {
     title: 'Progress & clinician review',
-    over: user ? 'Synced · ' + (user.name || user.email) : 'Local report',
-    desc: 'Session history, scenario-specific progress, speech metrics, recommendations and clinician feedback.',
-    html,
+    over: user ? 'Account report' : 'Local report',
+    desc: 'Your saved practice and self-ratings. Speech results are estimates for practice only.',
+    style: 'progressReport',
+    html: reportHtml(d, esc, date),
     back: to('progress'),
     options: [
-      button('Print / Save PDF', 'Save', () => {
-        if (!window._conspeeConsent) return notify('Please tick the consent box before exporting or sharing.')
-        window.print()
-      }),
-      button('Download CSV', 'Download', () => {
-        if (!window._conspeeConsent) return notify('Please tick the consent box before exporting or sharing.')
-        download()
-      }),
+      button('Print / Save PDF', 'Save', withConsent(() => {
+        const history = $('.reviewGrid details')
+        const open = history.open
+        history.open = true
+        document.body.classList.add('printReview')
+        try {
+          window.print()
+        } finally {
+          document.body.classList.remove('printReview')
+          history.open = open
+        }
+      })),
+      button('Download CSV', 'Download', withConsent(download)),
       button('Back to progress', 'ArrowLeft', to('progress')),
     ],
   }
@@ -1833,7 +1778,7 @@ function installScreen() {
         : 'Open the browser menu and choose Install app or Add to Home Screen. On iPhone, open in Safari and use Share, then Add to Home Screen.',
     html:
       '<p class="tip">' +
-      esc(offlineStatus || 'Save the speech model and all six rooms for offline practice. About 8 MB.') +
+      esc(offlineStatus || 'Save the speech model and all six rooms for offline practice. About 15 MB.') +
       '</p>',
     options: [
       ...(installEvent && !installed
@@ -1890,5 +1835,6 @@ if ('serviceWorker' in navigator)
   navigator.serviceWorker.register('./sw.js').catch(() => {
     offlineStatus = 'Offline features need a browser that allows service workers.'
   })
+loadPersonal()
 render()
 hydrateAuth()

@@ -1275,3 +1275,74 @@ h2 {
     width: 100%;
   }
 }
+
+.feedback {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin: 24px 0 16px;
+  padding: 22px;
+  text-align: left;
+}
+.feedback .field { justify-content: space-between; }
+.field select { background-color: #f3f5ff; border-color: #d4d9f5; }
+.field input[type=range] { accent-color: var(--accent); }
+.feedback small, .reviewGrid small { color: var(--muted); line-height: 1.6; }
+.followup { margin-top: 18px; padding: 22px; background: #e7ebff; }
+.followup strong { font-size: 1.14rem; }
+.kpiRow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.reviewGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.reviewGrid .wide { grid-column: 1 / -1; }
+.reviewGrid .reportCard { padding: 20px; min-width: 0; overflow-wrap: anywhere; }
+.reviewGrid .reportCard p { margin: 6px 0; font-size: .95rem; }
+.trend { width: 100%; font-size: 11px; fill: var(--muted); }
+.trendKey { border-left: 4px solid; padding-left: 8px; }
+.history { padding: 0; margin: 0; list-style: none; }
+.history li { padding: 12px 0; display: grid; gap: 5px; }
+.history li + li { border-top: 1px solid #e1e5f5; }
+.history span { color: var(--muted); line-height: 1.5; font-size: .92rem; }
+.reviewGrid summary { cursor: pointer; font-weight: 700; }
+.printNote { display: none; }
+@media (max-width: 650px) {
+  .feedback, .reviewGrid { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .reviewGrid { padding: 0; }
+  .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media print {
+  .consentRow, #noteForm textarea, #noteForm small { display: none; }
+  .printNote { display: block; white-space: pre-wrap; }
+  .reviewGrid section, .history li { break-inside: avoid; }
+  .reviewGrid { display: block; }
+  .trend { max-width: 320px; }
+}
+
+@media (max-width: 480px) {
+  header { gap: 7px; flex-wrap: wrap; }
+  .headtools { gap: 6px; }
+  .headtools .vr { width: 42px; padding: 0; }
+  .headtools .vr span, .headtools .authpill span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(100%);
+    display: block;
+  }
+  .headtools .authpill { padding: 0; width: 42px; }
+}
+.feedback .field { min-width: 0; }
+.field select:focus-visible { outline: 3px solid #514fcf; }
+
+.weightRow {
+  display: grid;
+  grid-template-columns: minmax(85px, 1fr) 2fr 68px;
+  gap: 10px;
+  align-items: center;
+  color: var(--muted);
+  font-size: .92rem;
+}
+.weightRow meter { width: 100%; }
+.weightRow span:last-child { text-align: right; }
+@media print {
+  body:not(.printReview) .progressReport { display: none; }
+}

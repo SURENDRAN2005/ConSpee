@@ -5,10 +5,14 @@
   "version": "1.0.0",
   "scripts": {
     "start": "node server/index.mjs",
-    "test": "node tests/smoke.mjs && node tests/auth.test.mjs",
+    "test": "node tests/smoke.mjs && node tests/auth.test.mjs && node tests/personal.test.mjs && node tests/report.test.mjs",
+    "test:browser": "node tests/practice.mjs",
     "cache": "node build/cache.mjs"
   },
   "dependencies": {
     "mongodb": "^7.10.1"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
   }
 }

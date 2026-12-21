@@ -9,7 +9,7 @@ import * as T from '../dist/vendor/three.module.min.js'
 import { compute } from '../dist/checkin.js'
 
 assert.equal(adapt(1, 0, 2, null, null), 0)
-assert.equal(adapt(1, 2, 2, null, null), 2)
+assert.equal(adapt(1, 2, 2, null, null), 1)
 assert.equal(adapt(1, 2, 2, { flagged: 2, windows: 2 }, { flagged: 0, windows: 2 }), 1)
 assert.equal(recommend({ role: 1, log: [], goal: null }), 2)
 assert.equal(

@@ -39,7 +39,8 @@ export function analyse(samples, rows) {
   const clips = rows.filter((r) => r.flags)
   const flagged = clips.filter((r) => r.flags.slice(0, 4).some(Boolean)).length
   const counts = Array.from({ length: 5 }, (_, j) => clips.filter((r) => r.flags[j]).length)
-  const eventSeconds = +(flagged * 1.5 + s.quiet).toFixed(1)
+  // M1 classifies three-second clips. It cannot locate event boundaries within a clip.
+  const eventSeconds = null
   const estStuttered = Math.min(s.syllables || 0, counts.slice(0, 4).reduce((a, b) => a + b, 0))
   const estSS = s.syllables ? Math.round((estStuttered * 100) / s.syllables) : 0
   return {

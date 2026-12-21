@@ -36,7 +36,7 @@ const art = (n) => `<img class="art" src="${activityPhotos[n]}" alt="" width="89
 const button = (label, icon, run, kind = '', detail = '') => ({ label, icon, run, kind, detail })
 const fresh = () => ({
   log: [],
-  auto: true,
+  auto: false,
   large: false,
   goal: null,
   role: null,
@@ -453,8 +453,14 @@ function render(focus = false) {
   }
   if (focus && !busy && !recording && !['vr'].includes(page)) {
     if (d.auto) {
-      if (page !== 'home' || lastPage) say(true)
-    } else if (['session', 'solo', 'speech', 'saved'].includes(page)) {
+      say(true)
+    } else if (
+      ['check', 'reflect', 'profile', 'comfort', 'confidence', 'feedback'].includes(page)
+    ) {
+      read(view.title, $('.listen'), true)
+    } else if (['session', 'solo', 'speech'].includes(page)) {
+      read(prompt, $('.listen'), true)
+    } else if (page === 'saved') {
       read(view.speech || `${view.title}. ${view.desc}`, $('.listen'), true)
     }
   }
@@ -488,7 +494,8 @@ document.addEventListener('input', (e) => {
   }
 })
 document.addEventListener('focusin', (e) => {
-  if (!d.auto || recording || busy) return
+  if (recording || busy) return
+  if (!d.auto && page !== 'feedback') return
   const field = e.target?.closest?.('.field')
   const label = field?.querySelector('span')?.textContent?.trim()
   if (label) read(label, null, true)
@@ -877,7 +884,7 @@ function recorder() {
           : '<small class="private">' +
             ico('ShieldCheck') +
             'Audio stays on this device. It is discarded when you leave the activity.</small>'),
-    speech: prompt + '. ' + controls.map((a) => a.label).join('. '),
+    speech: prompt,
     options: controls,
   }
 }

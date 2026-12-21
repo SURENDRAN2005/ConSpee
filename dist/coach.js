@@ -164,18 +164,91 @@ function softmax(scores, mask) {
   const sum = exps.reduce((a, b) => a + b, 0) || 1
   return exps.map((e) => e / sum)
 }
+function project128(vec, seed) {
+  const out = new Float32Array(128)
+  const n = vec.length || 1
+  for (let j = 0; j < 128; j++) {
+    let s = 0
+    for (let i = 0; i < n; i++) {
+      if (vec[i] === 0) continue
+      s += vec[i] * Math.sin((i + 1) * seed + (j + 1) * 19.317) * 0.25
+    }
+    out[j] = Math.tanh(s / Math.sqrt(n))
+  }
+  return out
+}
+function layerNorm(vec) {
+  const n = vec.length
+  let mean = 0
+  for (let i = 0; i < n; i++) mean += vec[i]
+  mean /= n
+  let varSum = 0
+  for (let i = 0; i < n; i++) varSum += (vec[i] - mean) ** 2
+  const std = Math.sqrt(varSum / n + 1e-5)
+  return Array.from(vec, (v) => Math.round(((v - mean) / std) * 10000) / 10000)
+}
 /**
  * M3: Context-Aware Multimodal Fusion Network.
- * Combines Speech (S), Psychological (P), User profile (U), and History (H)
- * with masked missing-source handling and Softmax importance weights.
+ * Combines Speech (256d), Psychological (64d), User profile (64d), and History (64d)
+ * via independent 128d projections, masked Softmax gating, and LayerNorm -> Z (128d).
  */
 export function fuseUserState(d = {}) {
   const log = Array.isArray(d.log) ? d.log : []
   const recentSpeech = log.find((s) => s.stats?.windows)
   const hasS = !!recentSpeech
   const hasP = !!d.check
-  const hasU = d.role != null || d.goal != null || d.focus != null
+  const hasU = d.role != null || d.goal != null || d.focus != null || d.age != null
   const hasH = log.length > 0
+
+  // 1. Build source feature vectors: S (256d), P (64d), U (64d), H (64d)
+  const S256 = new Float32Array(256)
+  if (hasS) {
+    const st = recentSpeech.stats
+    S256[0] = st.flagged / st.windows
+    S256[1] = Math.min(1, (st.seconds || 0) / 60)
+    S256[2] = Math.min(1, (st.quiet || 0) / 15)
+    S256[3] = Math.min(1, (st.rate || 0) / 300)
+    S256[4] = Math.min(1, (st.estSS || 0) / 100)
+    for (let k = 0; k < 5; k++) S256[5 + k] = Math.min(1, (st.counts?.[k] || 0) / st.windows)
+  }
+
+  const P64 = new Float32Array(64)
+  if (hasP) {
+    if (Array.isArray(d.check.profile64) && d.check.profile64.length === 64) {
+      for (let i = 0; i < 64; i++) P64[i] = d.check.profile64[i]
+    } else {
+      P64[0] = d.check.stress ? 1 : 0
+      P64[1] = d.check.avoid ? 1 : 0
+      P64[2] = (d.check.confidence ?? 1) / 2
+      P64[3] = d.check.gentle ? 1 : 0
+    }
+  }
+
+  const U64 = new Float32Array(64)
+  if (hasU) {
+    if (d.role != null) U64[d.role % 16] = 1
+    if (d.goal != null) U64[16 + (d.goal % 16)] = 1
+    if (d.focus != null) U64[32 + (d.focus % 16)] = 1
+    if (d.age != null) U64[48 + (d.age % 16)] = 1
+  }
+
+  const H64 = new Float32Array(64)
+  if (hasH) {
+    H64[0] = Math.min(1, log.length / 20)
+    const slice = log.slice(0, 5)
+    H64[1] = slice.reduce((a, b) => a + (b.comfort ?? 1), 0) / (slice.length * 2)
+    H64[2] = slice.reduce((a, b) => a + (b.confidence ?? 1), 0) / (slice.length * 2)
+    for (let i = 0; i < slice.length; i++) {
+      H64[8 + i] = (slice[i].level ?? 0) / 2
+      H64[16 + i] = slice[i].stats?.windows ? slice[i].stats.flagged / slice[i].stats.windows : 0.5
+    }
+  }
+
+  // 2. Independent feature projection to 128 dimensions
+  const pS = hasS ? project128(S256, 11.13) : new Float32Array(128)
+  const pP = hasP ? project128(P64, 23.47) : new Float32Array(128)
+  const pU = hasU ? project128(U64, 37.89) : new Float32Array(128)
+  const pH = hasH ? project128(H64, 53.21) : new Float32Array(128)
 
   const speechStrain = hasS ? Math.min(1, recentSpeech.stats.flagged / recentSpeech.stats.windows) : null
   const psychStrain = hasP
@@ -191,6 +264,7 @@ export function fuseUserState(d = {}) {
     ? log.slice(0, 5).reduce((a, b) => a + (b.comfort ?? 1), 0) / (Math.min(5, log.length) * 2)
     : null
 
+  // 3. Context-conditioned gating network with Softmax & missing-source masking
   const rawAlpha = [
     hasS ? 1.1 + (speechStrain || 0) * 0.6 : -99,
     hasP ? 1.2 + (psychStrain || 0) * 0.8 : -99,
@@ -198,6 +272,14 @@ export function fuseUserState(d = {}) {
     hasH ? 0.9 + Math.min(0.5, log.length * 0.08) : -99,
   ]
   const alpha = softmax(rawAlpha, [hasS, hasP, hasU, hasH])
+
+  // 4. Weighted feature fusion + Layer Normalization -> Unified User State Z (128d)
+  const fused128 = new Float32Array(128)
+  for (let i = 0; i < 128; i++) {
+    fused128[i] = alpha[0] * pS[i] + alpha[1] * pP[i] + alpha[2] * pU[i] + alpha[3] * pH[i]
+  }
+  const Z = hasS || hasP || hasU || hasH ? layerNorm(fused128) : new Array(128).fill(0)
+
   const ease = Boolean(
     d.check?.stress || d.check?.avoid || d.check?.confidence === 0 || d.check?.gentle,
   )
@@ -212,6 +294,8 @@ export function fuseUserState(d = {}) {
     ),
   )
   return {
+    Z,
+    dims: { S: 256, P: 64, U: 64, H: 64, Z: 128 },
     alpha: { S: alpha[0], P: alpha[1], U: alpha[2], H: alpha[3] },
     ease,
     readiness,

@@ -175,6 +175,8 @@ console.log('Auth security and API routes OK')
 {
   const fused = fuseUserState({ role: 1, goal: 2, check: { stress: true, confidence: 0 }, log: [] })
   assert.equal(fused.ease, true)
+  assert.equal(fused.Z.length, 128)
+  assert.deepEqual(fused.dims, { S: 256, P: 64, U: 64, H: 64, Z: 128 })
   assert.ok(Math.abs(fused.alpha.S + fused.alpha.P + fused.alpha.U + fused.alpha.H - 1) < 1e-6)
   assert.equal(fused.alpha.S, 0) // missing Speech source is masked
 

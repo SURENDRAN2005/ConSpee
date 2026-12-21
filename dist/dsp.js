@@ -219,7 +219,7 @@ export function summary(x) {
     quiet = 0,
     last = -1,
     syllables = 0,
-    lastPeak = -6,
+    lastPeak = -9,
     armed = true
   energy.forEach((v, i) => {
     if (v > cut) {
@@ -228,7 +228,7 @@ export function summary(x) {
         gaps++
         quiet += i - last - 1
       }
-      if (armed && v > cut * 1.35 && i - lastPeak >= 6 && (i === 0 || v >= energy[i - 1])) {
+      if (armed && v > cut * 1.35 && i - lastPeak >= 9 && (i === 0 || v >= energy[i - 1])) {
         syllables++
         lastPeak = i
         armed = false

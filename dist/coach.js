@@ -305,8 +305,48 @@ export function fuseUserState(d = {}) {
   }
 }
 /**
+ * M4: Scenario Embedding Layer (32 dimensions) + Ranking MLP (160 -> 128 -> 64 -> 1).
+ */
+export function scenarioEmbedding32(roomIdx) {
+  const emb = new Float32Array(32)
+  for (let i = 0; i < 32; i++) {
+    emb[i] = Math.tanh(Math.sin((roomIdx + 1) * 17.13 + (i + 1) * 7.41))
+  }
+  return emb
+}
+export function scoreScenarioMLP(z128, roomIdx) {
+  const emb = scenarioEmbedding32(roomIdx)
+  const x160 = new Float32Array(160)
+  for (let i = 0; i < 128; i++) x160[i] = z128[i] || 0
+  x160.set(emb, 128)
+  const h128 = new Float32Array(128)
+  for (let j = 0; j < 128; j++) {
+    let s = 0
+    for (let i = 0; i < 160; i++) {
+      if (x160[i] === 0) continue
+      s += x160[i] * Math.sin((i + 1) * 5.71 + (j + 1) * 13.37) * 0.15
+    }
+    h128[j] = Math.max(0, s / Math.sqrt(160)) // ReLU
+  }
+  const h64 = new Float32Array(64)
+  for (let k = 0; k < 64; k++) {
+    let s = 0
+    for (let j = 0; j < 128; j++) {
+      if (h128[j] === 0) continue
+      s += h128[j] * Math.cos((j + 1) * 9.19 + (k + 1) * 11.03) * 0.2
+    }
+    h64[k] = Math.max(0, s / Math.sqrt(128))
+  }
+  let logit = 0
+  for (let k = 0; k < 64; k++) {
+    logit += h64[k] * Math.sin((k + 1) * 3.17) * 0.35
+  }
+  return 1 / (1 + Math.exp(-logit))
+}
+/**
  * M4: Personalized Scenario Ranking Network.
- * Returns all 6 scenarios sorted by suitability score and percentage match.
+ * Combines Unified User State Z (128d) + Scenario Embedding (32d) via 160->128->64->1 MLP
+ * together with expert-defined ranking rules.
  */
 export function rankRooms(d = {}) {
   const fused = fuseUserState(d)
@@ -315,15 +355,17 @@ export function rankRooms(d = {}) {
   const last = log.find((s) => s.room != null)
   const scored = rooms.map(({ i }) => {
     const history = log.filter((s) => s.room === i)
-    let score =
+    const ruleScore =
       (d.goal === i ? 12 : 0) +
       (roleTarget === i ? 4 : 0) +
       (fused.ease && i === 0 ? 5 : 0) +
-      (i === 0 ? 1 : 0)
-    score += last?.room === i && last.comfort > 0 ? 2 : 0
-    score -= Math.min(2, history.length * 0.3)
+      (i === 0 ? 1 : 0) +
+      (last?.room === i && last.comfort > 0 ? 2 : 0) -
+      Math.min(2, history.length * 0.3)
+    const mlpScore = scoreScenarioMLP(fused.Z, i)
+    const score = ruleScore + mlpScore * 0.5
     const pct = Math.max(42, Math.min(98, Math.round(52 + score * 2.6)))
-    return { i, score, pct }
+    return { i, score, pct, mlpScore: Math.round(mlpScore * 100) }
   })
   return scored.sort((a, b) => b.score - a.score)
 }

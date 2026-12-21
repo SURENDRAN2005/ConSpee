@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createAppServer } from '../server/index.mjs'
-import { fuseUserState, rankRooms, selectPrompt, decideAdaptation, dualLoopDecide } from '../dist/coach.js'
+import { fuseUserState, rankRooms, scenarioEmbedding32, scoreScenarioMLP, selectPrompt, decideAdaptation, dualLoopDecide } from '../dist/coach.js'
 import { summary } from '../dist/dsp.js'
 import { compute } from '../dist/checkin.js'
 import { analyse } from '../dist/audio.js'
@@ -184,6 +184,9 @@ console.log('Auth security and API routes OK')
   assert.equal(ranked.length, 6)
   assert.equal(ranked[0].i, 2)
   assert.ok(ranked[0].pct >= ranked[1].pct)
+  assert.equal(scenarioEmbedding32(2).length, 32)
+  const mlpOut = scoreScenarioMLP(fused.Z, 2)
+  assert.ok(mlpOut >= 0 && mlpOut <= 1)
 
   const p1 = selectPrompt({ role: 1, log: [{ prompt: 'Please introduce yourself.' }] }, 2, 0, 0)
   assert.ok(typeof p1 === 'string' && p1.length > 0)

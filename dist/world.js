@@ -79,6 +79,8 @@ export function init(notify) {
   panel.onExit = () => xr.getSession()?.end()
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
   let lastMove = -Infinity,
+    lastFrame = 0,
+    lastSnap = 0,
     firstPose = false,
     localOffset = 0
   function orient() {
@@ -252,6 +254,41 @@ export function init(notify) {
     }
     panel.highlight(ids)
   }
+  const fwd = new T.Vector3(),
+    side = new T.Vector3(),
+    up = new T.Vector3(0, 1, 0)
+  function moveRig(t) {
+    const dt = lastFrame ? Math.min(0.05, (t - lastFrame) / 1000) : 0
+    lastFrame = t
+    if (!dt) return
+    const activeHands = hands.filter((h) => h.source?.gamepad?.axes?.length >= 2)
+    if (!activeHands.length) return
+    camera.getWorldDirection(fwd)
+    fwd.y = 0
+    if (fwd.lengthSq() < 1e-5) fwd.set(0, 0, -1)
+    fwd.normalize()
+    side.crossVectors(fwd, up).normalize()
+    for (const { source } of activeHands) {
+      const axes = source.gamepad.axes
+      const axRaw = axes.length >= 4 ? axes[2] : axes[0]
+      const ayRaw = axes.length >= 4 ? axes[3] : axes[1]
+      const ax = Math.abs(axRaw) > 0.18 ? axRaw : 0
+      const ay = Math.abs(ayRaw) > 0.18 ? ayRaw : 0
+      if (!ax && !ay) continue
+      if (source.handedness === 'right' && activeHands.length > 1) {
+        if (Math.abs(ax) > 0.55 && t - lastSnap > 300) {
+          rig.rotation.y += ax > 0 ? -Math.PI / 6 : Math.PI / 6
+          lastSnap = t
+        }
+        if (ay) rig.position.addScaledVector(fwd, -ay * 1.6 * dt)
+      } else {
+        if (ay) rig.position.addScaledVector(fwd, -ay * 1.6 * dt)
+        if (ax) rig.position.addScaledVector(side, ax * 1.4 * dt)
+      }
+    }
+    rig.position.x = Math.max(-4.5, Math.min(4.5, rig.position.x))
+    rig.position.z = Math.max(-4.5, Math.min(4.5, rig.position.z))
+  }
   renderer.setAnimationLoop((t, frame) => {
     if (!xr.isPresenting && (!desired || !canvas.isConnected || document.hidden)) return
     if (xr.isPresenting && frame) {
@@ -268,6 +305,7 @@ export function init(notify) {
           firstPose = false
         }
       }
+      moveRig(t)
       updatePointers()
     }
     if (!still && !reduceMotion.matches && t - lastMove > 60) {
@@ -290,6 +328,7 @@ export function init(notify) {
     document.body.dataset.immersive = 'true'
     panel.anchor.visible = true
     firstPose = true
+    lastFrame = 0
     panel.draw()
   })
   xr.addEventListener('sessionend', () => {
@@ -297,6 +336,8 @@ export function init(notify) {
     document.body.dataset.immersive = 'false'
     hands.forEach((r) => (r.dot.visible = r.line.visible = false))
     localOffset = 0
+    lastFrame = 0
+    rig.rotation.y = 0
     rig.position.set(0, meta.eye, 0)
     onEnd?.()
     requestAnimationFrame(center)

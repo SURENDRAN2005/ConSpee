@@ -625,6 +625,7 @@ function finishCheck() {
     ratings: x.ratings,
     scenario_anxiety: x.scenario_anxiety,
     bab,
+    profile64: x.fusion.profile64,
     gentle:
       !!x.suggestion.level ||
       Object.values(x.domains).some((v) => v.mean >= 3) ||
@@ -862,10 +863,11 @@ function flagsText(r) {
 function metrics(r) {
   const items = [
     [r.seconds.toFixed(1) + 's', 'Recorded'],
-    [r.active.toFixed(1) + 's', 'Sound detected'],
-    [r.gaps, 'Quiet gaps'],
+    [r.quiet.toFixed(1) + 's', 'Pause time'],
+    [(r.eventSeconds ?? 0).toFixed(1) + 's', 'Event time'],
+    [r.rate ? r.rate + '/min' : '—', 'Speaking rate'],
   ]
-  if (r.rate) items.push([r.rate + '/min', 'Est. pace'])
+  if (r.syllables) items.push([r.estSS + '%', 'Est. %SS'])
   return `<div class="metrics">${items
     .map(([n, t]) => `<div><strong>${n}</strong>${t}</div>`)
     .join('')}</div>`
@@ -1209,10 +1211,16 @@ function screen() {
       const scenAnx = a.scenario_anxiety?.[S[d.goal ?? 0]]
       if (scenAnx != null) extraBits.push('Scenario anxiety: ' + scenAnx + '/10')
       if (a.ratings?.impact != null) extraBits.push('Impact: ' + a.ratings.impact + '/10')
+      const babBits = a.bab
+        ? Object.entries(a.bab)
+            .filter(([, v]) => v != null)
+            .map(([k, v]) => k + ': ' + v + '/100')
+        : []
       const profileHtml = state.extended
-        ? '<p class="tip">Psychological profile<br>' +
+        ? '<p class="tip">Psychological profile (personalization only)<br>' +
           vals +
           (extraBits.length ? '<br>' + extraBits.join(' · ') : '') +
+          (babBits.length ? '<br>BAB profile · ' + babBits.join(' · ') : '') +
           '</p>'
         : ''
       return {
@@ -1522,6 +1530,12 @@ function reportScreen() {
     : ''
   const scenKey = S[d.goal ?? 0]
   const scenAnx = d.check?.scenario_anxiety?.[scenKey]
+  const babText = d.check?.bab
+    ? Object.entries(d.check.bab)
+        .filter(([, v]) => v != null)
+        .map(([k, v]) => k + ': ' + v + '/100')
+        .join(' · ')
+    : ''
   const psychParts = d.check
     ? [
         d.check.stress ? 'Felt nervous' : 'Felt steady',
@@ -1533,6 +1547,7 @@ function reportScreen() {
         scenAnx != null ? 'Scenario anxiety: ' + scenAnx + '/10' : null,
         d.check.ratings?.impact != null ? 'Impact: ' + d.check.ratings.impact + '/10' : null,
         domText || null,
+        babText ? 'BAB (' + babText + ')' : null,
       ].filter(Boolean)
     : []
   const psychSummary = psychParts.length ? psychParts.join(' · ') : 'No check-in recorded yet.'

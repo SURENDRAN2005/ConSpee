@@ -90,6 +90,7 @@ function compute(d) {
   const vector = values
     .map((x, i) => Number(x ?? 0) / (i < 2 ? 1 : i < 11 ? 4 : i < 22 ? 10 : 1))
     .concat(observed)
+  const profile64 = encodeProfile64(vector)
   return {
     schema: 'ansit.m2.v1',
     scenario: d.scenario,
@@ -100,8 +101,39 @@ function compute(d) {
     ratings: Object.fromEntries(R.map((k) => [k, d[k]])),
     bab: d.bab,
     suggestion: { level: reasons.length ? 'Gentle' : null, reasons },
-    fusion: { available, encoder: 'identity-v1', feature_order, observed, vector },
+    fusion: { available, encoder: 'mlp-52-128-64-gelu', feature_order, observed, vector, profile64 },
   }
 }
 
-export { S, B, D, domains, label, compute, R, Q, present }
+function gelu(x) {
+  return 0.5 * x * (1 + Math.tanh(Math.sqrt(2 / Math.PI) * (x + 0.044715 * x * x * x)))
+}
+
+/**
+ * M2 Psychological Profile MLP Encoder: Input(52) -> Dense(128) -> GELU -> Dense(64).
+ * Uses deterministic seeded weights for fast, reproducible personalization embeddings.
+ */
+function encodeProfile64(input) {
+  const inDim = input.length
+  const h = new Float32Array(128)
+  for (let j = 0; j < 128; j++) {
+    let sum = 0
+    for (let i = 0; i < inDim; i++) {
+      const w = Math.sin((i + 1) * 12.9898 + (j + 1) * 78.233) * 0.25
+      sum += input[i] * w
+    }
+    h[j] = gelu(sum / Math.sqrt(inDim))
+  }
+  const out = new Array(64)
+  for (let k = 0; k < 64; k++) {
+    let sum = 0
+    for (let j = 0; j < 128; j++) {
+      const w = Math.cos((j + 1) * 41.1357 + (k + 1) * 19.713) * 0.2
+      sum += h[j] * w
+    }
+    out[k] = Math.round((sum / Math.sqrt(128)) * 10000) / 10000
+  }
+  return out
+}
+
+export { S, B, D, domains, label, compute, R, Q, present, encodeProfile64 }

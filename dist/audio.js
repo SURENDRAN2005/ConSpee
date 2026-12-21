@@ -37,14 +37,22 @@ export function analyse(samples, rows) {
   if (s.active < 0.18)
     throw Error('We heard very little sound. Please move closer to the microphone and try again.')
   const clips = rows.filter((r) => r.flags)
+  const flagged = clips.filter((r) => r.flags.slice(0, 4).some(Boolean)).length
+  const counts = Array.from({ length: 5 }, (_, j) => clips.filter((r) => r.flags[j]).length)
+  const eventSeconds = +(flagged * 1.5 + s.quiet).toFixed(1)
+  const estStuttered = Math.min(s.syllables || 0, counts.slice(0, 4).reduce((a, b) => a + b, 0))
+  const estSS = s.syllables ? Math.round((estStuttered * 100) / s.syllables) : 0
   return {
     ...s,
     tail: (samples.length % 48000) / 16000,
     total: rows.length,
     windows: clips.length,
     failed: rows.some((r) => r.error),
-    flagged: clips.filter((r) => r.flags.slice(0, 4).some(Boolean)).length,
-    counts: Array.from({ length: 5 }, (_, j) => clips.filter((r) => r.flags[j]).length),
+    flagged,
+    counts,
+    eventSeconds,
+    estStuttered,
+    estSS,
     timeline: rows.map((r) => r.flags || null),
   }
 }

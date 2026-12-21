@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { createAppServer } from '../server/index.mjs'
 import { fuseUserState, rankRooms, selectPrompt, decideAdaptation } from '../dist/coach.js'
 import { summary } from '../dist/dsp.js'
+import { compute } from '../dist/checkin.js'
+import { analyse } from '../dist/audio.js'
 import {
   freshUserData,
   hashPassword,
@@ -190,5 +192,23 @@ console.log('Auth security and API routes OK')
 
   const s = summary(new Float32Array(32000).fill(0.03))
   assert.ok('rate' in s && 'syllables' in s)
+
+  const m2 = compute({
+    stress: true,
+    avoidance: false,
+    confidence: 5,
+    participation: 7,
+    impact: 3,
+    items: { tense: 2, uneasy: 2, frustrated: 1 },
+    scenario: 'Interview',
+    anxiety: { Interview: 6 },
+  })
+  assert.equal(m2.fusion.profile64.length, 64)
+  assert.equal(m2.fusion.encoder, 'mlp-52-128-64-gelu')
+
+  const aOut = analyse(new Float32Array(48000).fill(0.03), [
+    { flags: [true, false, false, false, false] },
+  ])
+  assert.ok('eventSeconds' in aOut && 'estSS' in aOut)
 }
 console.log('ANSIT-Net M1-M6 modules OK')

@@ -22,11 +22,18 @@ try {
   const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('conspee.local.v1')))
   const fits = async () => {
     const overflow = await page.evaluate(() => [...document.querySelectorAll('body *')]
-      .filter(el => el.getBoundingClientRect().right > innerWidth + 1)
-      .map(el => el.tagName + '.' + el.className + ' at ' + el.getBoundingClientRect().right))
+      .filter(el => {
+        const rect = el.getBoundingClientRect()
+        return rect.left < -1 || rect.right > innerWidth + 1
+      })
+      .map(el => el.tagName + '.' + el.className))
     assert.deepEqual(overflow, [], 'Overflow at ' + await title() + ' ' + overflow.join(', '))
   }
   await page.goto(base)
+  const photos = main.locator('.heroPhoto, .tilelink img')
+  assert.equal(await photos.count(), 5)
+  await photos.evaluateAll(images => Promise.all(images.map(image => image.decode())))
+  await fits()
   const weights = page.waitForResponse(r => r.url().endsWith('questions.f16') && r.ok())
   await click(/Practice rooms/)
   await weights

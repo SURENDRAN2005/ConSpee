@@ -1,4 +1,5 @@
 import paths from './symbols.js'
+import { activityPhotos } from './photos.js'
 import { topicOf } from './questions.js'
 import { reportHtml, sessionCsv } from './report.js'
 import { Take, warm, dispose, play, silence } from './audio.js'
@@ -31,7 +32,7 @@ const esc = (x) =>
   )
 const ico = (k) =>
   k ? `<svg class="ico" aria-hidden="true" viewBox="0 0 24 24">${paths[k] || ''}</svg>` : ''
-const art = (n) => `<span aria-hidden="true" class="art art${n}"></span>`
+const art = (n) => `<img class="art" src="${activityPhotos[n]}" alt="" width="768" height="512">`
 const button = (label, icon, run, kind = '', detail = '') => ({ label, icon, run, kind, detail })
 const fresh = () => ({
   log: [],
@@ -394,7 +395,7 @@ function dashboard() {
     title: 'Speak at your own pace.',
     desc: 'Choose an activity to get started.',
     speech:
-      'Welcome to ConSpee. Choose Start practice to speak with a listener. The pink heart is a check-in. The blue microphone checks your speech. The purple headset opens practice rooms. The green chart shows your progress.',
+      'Welcome to ConSpee. Choose Start practice to speak with a listener. The heart opens your check-in. The microphone opens your speech check. The headset opens practice rooms. The chart shows your progress.',
     options: [
       button('Start practice', 'Play', quick),
       ...options,
@@ -402,7 +403,8 @@ function dashboard() {
     ],
   }
   return `<section class="hero">
- <div class="heroCopy"><h1>Speak at your<br><em>own pace.</em></h1>
+ <img class="heroPhoto" src="./images/studio.webp" alt="" width="1672" height="941" fetchpriority="high">
+ <div class="heroCopy"><h1>Speak at your <br><em>own pace.</em></h1>
  <p>Build speaking confidence with gentle, guided practice.</p>
  <div class="cta">${btn(button('Start practice', 'Play', quick, 'primary'))}${btn(hear(), 'glass')}</div></div>
  </section>

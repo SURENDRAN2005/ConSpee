@@ -191,26 +191,22 @@ main {
   padding: clamp(32px, 3.3vw, 58px) 5.1%;
   display: flex;
   align-items: center;
-  background: #b3d1fe;
+  background: linear-gradient(120deg, #f8fbff, #e1edff 52%, #dceaf9);
   border: var(--line);
   box-shadow:
     var(--shadow),
     inset 0 1px 2px #fff;
 }
-.hero:before,
-.hero:after {
-  content: '';
+.heroPhoto {
+  display: block;
   position: absolute;
-  inset: 0;
+  inset: 0 0 0 auto;
+  height: 100%;
+  width: 65%;
   z-index: -1;
-}
-.hero:before {
-  background: url(./sky.webp) center right / 100% 100% no-repeat;
-}
-.hero:after {
-  background: linear-gradient(104deg, #e1ecffbf 0%, #e5eeff62 32%, #ffffff00 58%);
-  box-shadow: inset 0 0 18px #ffffff59;
-  border-radius: inherit;
+  object-fit: cover;
+  object-position: 57% 30%;
+  mask-image: linear-gradient(to right, transparent 9%, #000 33%);
 }
 h1,
 h2,
@@ -227,7 +223,8 @@ h1 {
 .hero h1 {
   font-size: clamp(3.3rem, 5.1vw, 4.75rem);
   line-height: 1.085;
-  letter-spacing: -0.059em;
+  letter-spacing: -0.041em;
+  word-spacing: 0.035em;
 }
 h1 em {
   color: #4a4bcd;
@@ -295,43 +292,35 @@ h2 {
   box-shadow: var(--shadow), var(--shine);
   transition: 0.22s transform;
 }
-.t0 {
-  background: linear-gradient(135deg, #fff7f4, #ffded7);
-}
-.t1 {
-  background: linear-gradient(135deg, #f0f8ff, #cbdfff);
-}
-.t2 {
-  background: linear-gradient(135deg, #f6f2ff, #e0d5ff);
-}
-.t3 {
-  background: linear-gradient(135deg, #edfffc, #c8f0ec);
-}
+.t0 { background: #fff7f3; }
+.t1 { background: #f4f9ff; }
+.t2 { background: #f8f6ff; }
+.t3 { background: #f2fbf9; }
 .tilelink {
   border-radius: inherit;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
+  justify-content: flex-start;
   width: 100%;
   height: 100%;
   gap: 4px;
-  padding: 16px 8px 25px;
+  padding: 0 0 21px;
 }
 .art {
-  width: clamp(100px, 8.8vw, 129px);
-  aspect-ratio: 1;
   display: block;
-  background: url(./icons.webp) 0 0 / 200% 200% no-repeat;
-  filter: drop-shadow(0 8px 5px #4b26551b);
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
   flex: none;
 }
-.art1 {
-  background-position: 100% 0;
+.tilelink .art {
+  margin-bottom: 12px;
 }
-.art2 {
-  background-position: 0 100%;
-}
-.art3 {
-  background-position: 100% 100%;
+.tilelink > :is(strong, span) {
+  padding-inline: 8px;
+  text-wrap: balance;
 }
 .tile strong {
   margin-top: 4px;
@@ -339,7 +328,7 @@ h2 {
   letter-spacing: -0.035em;
   font-size: clamp(1.22rem, 1.62vw, 1.48rem);
 }
-.tilelink > span:not(.art) {
+.tilelink > span {
   color: var(--muted);
   font-weight: 500;
   line-height: 1.55;
@@ -351,8 +340,8 @@ h2 {
   min-height: 38px;
   width: 38px;
   height: 38px;
-  background: #ffffffab;
-  box-shadow: var(--shine);
+  background: #fffffff0;
+  box-shadow: 0 2px 10px #19204422;
   border: 1px solid white;
   color: #3d4575;
 }
@@ -413,7 +402,9 @@ h2 {
   gap: 5px;
 }
 .panel .art {
-  margin: 0 auto 14px;
+  width: min(210px, 66%);
+  border-radius: 18px;
+  margin: 0 auto 18px;
 }
 .panel h1 {
   font-size: clamp(1.8rem, 3.1vw, 2.64rem);
@@ -698,6 +689,26 @@ h2 {
     margin-top: 38px;
   }
 }
+@media (max-width: 1340px) {
+  nav {
+    position: static;
+    transform: none;
+  }
+}
+@media (min-width: 776px) and (max-width: 960px) {
+  .headtools .vr,
+  .headtools .authpill {
+    width: 44px;
+    padding: 0;
+  }
+  .headtools :is(.vr, .authpill) span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(100%);
+  }
+}
 @media (max-width: 1080px) {
   #shell {
     width: 94%;
@@ -725,10 +736,7 @@ h2 {
     right: 9px;
     top: 9px;
   }
-  .tilelink .art {
-    width: 92px;
-  }
-  .tilelink > span:not(.art) {
+  .tilelink > span {
     font-size: 0.91rem;
   }
   .vr {
@@ -737,8 +745,6 @@ h2 {
 }
 @media (max-width: 910px) {
   nav {
-    position: static;
-    transform: none;
     gap: 0;
   }
   nav button {
@@ -750,9 +756,9 @@ h2 {
     padding: 9px 14px 9px 18px;
     gap: 6px;
   }
-  .hero:before {
-    background-size: auto 100%;
-    background-position: 75% center;
+  .heroPhoto {
+    width: 60%;
+    object-position: 54% center;
   }
   .hero p {
     max-width: 19em;
@@ -768,9 +774,6 @@ h2 {
   }
   .tiles {
     grid-template-columns: 1fr 1fr;
-  }
-  .tilelink .art {
-    width: 106px;
   }
   .tile .solo {
     right: 16px;
@@ -814,8 +817,10 @@ h2 {
     width: 22px;
     height: 22px;
   }
-  .hero:before {
-    background-size: 100% 100%;
+  .heroPhoto {
+    width: 57%;
+    object-position: 53% center;
+    mask-image: linear-gradient(to right, transparent 16%, #000 36%);
   }
   .hero {
     min-height: 296px;
@@ -889,34 +894,25 @@ h2 {
     flex-direction: column;
     justify-content: flex-end;
     text-align: center;
-    background: linear-gradient(#aacbfe, #e2e8ff);
+    background: linear-gradient(145deg, #f7fbff, #ebf1ff);
   }
-  .hero:before {
-    position: relative;
-    z-index: 0;
-    display: block;
+  .heroPhoto {
+    position: static;
     width: calc(100% + 24px);
-    height: clamp(164px, 49vw, 234px);
-    background-position: 96% center;
-    background-size: auto 100%;
-    mask-image: linear-gradient(#000 75%, transparent);
-  }
-  .hero:after {
-    display: none;
+    height: auto;
+    aspect-ratio: 1.95;
+    object-position: center 28%;
+    mask-image: none;
   }
   .heroCopy {
-    position: relative;
-    margin-top: -5px;
+    padding-top: 17px;
   }
   .hero h1 {
-    font-size: clamp(1.9rem, 7vw, 2.38rem);
+    font-size: clamp(1.65rem, 7.35vw, 2.38rem);
     line-height: 1.09;
   }
   .hero h1 br {
     display: none;
-  }
-  .hero h1 em:before {
-    content: ' ';
   }
   .hero p {
     margin: 11px auto 17px;
@@ -951,18 +947,19 @@ h2 {
     width: 18px;
   }
   .tilelink {
-    padding: 14px 6px 17px;
+    padding-bottom: 15px;
     gap: 4px;
   }
   .tilelink .art {
-    width: 82px;
-    margin-top: 7px;
+    aspect-ratio: 3 / 2;
+    margin-bottom: 6px;
   }
   .tile strong {
     font-size: 1.065rem;
   }
-  .tilelink > span:not(.art) {
+  .tilelink > span {
     font-size: 0.875rem;
+    line-height: 1.35;
     line-height: 1.4;
   }
   #footer {
@@ -1051,9 +1048,6 @@ h2 {
   .hero .cta button {
     padding: 10px 12px;
     font-size: 0.88rem;
-  }
-  .tilelink .art {
-    width: 72px;
   }
   .tile strong {
     font-size: 1rem;

@@ -1,4 +1,5 @@
 import * as T from './vendor/three.module.min.js'
+import { activityPhotos } from './photos.js'
 // Spatial copy of the same action list, including pagination and audio controls.
 // No DOM overlay is required in an immersive session.
 const W = 1440,
@@ -26,9 +27,12 @@ export class Panel {
     this.surface.renderOrder = 80
     this.ray = new T.Raycaster()
     this.boxes = []
-    this.art = new Image()
-    this.art.onload = () => this.draw()
-    this.art.src = './icons.webp'
+    this.photos = activityPhotos.map(src => {
+      const photo = new Image()
+      photo.onload = () => this.draw()
+      photo.src = src
+      return photo
+    })
     this.hover = []
     this.start = 0
     this.timeText = ''
@@ -113,7 +117,7 @@ export class Panel {
     if (line) lines.push(line)
     return lines
   }
-  button(x, y, w, h, label, fn, style = '', detail = '', sprite = -1) {
+  button(x, y, w, h, label, fn, style = '', detail = '', photoIndex = -1) {
     const hit = this.hover.includes(this.boxes.length),
       primary = style.includes('primary') || style.includes('sel')
     this.boxes.push({ x, y, w, h, fn })
@@ -126,20 +130,21 @@ export class Panel {
       hit ? '#ffccb6' : primary ? accent : style === 'danger' ? '#ffdbd7' : '#fff',
     )
     const color = primary && !hit ? 'white' : ink
-    const show = sprite >= 0 && this.art.naturalWidth
-    if (show)
+    const photo = this.photos[photoIndex]
+    const size = h - 20
+    if (photo?.naturalWidth) {
+      const side = Math.min(photo.naturalWidth, photo.naturalHeight)
+      this.c.save()
+      this.c.beginPath()
+      this.c.roundRect(x + 10, y + 10, size, size, 16)
+      this.c.clip()
       this.c.drawImage(
-        this.art,
-        280 * (sprite % 2),
-        280 * Math.floor(sprite / 2),
-        280,
-        280,
-        x + 14,
-        y + 10,
-        h - 20,
-        h - 20,
+        photo, (photo.naturalWidth - side) / 2, (photo.naturalHeight - side) / 2, side, side,
+        x + 10, y + 10, size, size,
       )
-    const width = w - (show ? h : 0)
+      this.c.restore()
+    }
+    const width = w - (photo ? h : 0)
     const cx = x + w - width / 2
     this.text(label, cx, y + h / 2 - (detail ? 16 : 0), h > 99 ? 37 : 32, color, 750, width - 30)
     if (detail) this.text(detail, cx, y + h / 2 + 27, 27, color, 500, width - 26)
@@ -194,7 +199,7 @@ export class Panel {
     )
     const step = (W - 64) / cols
     items.forEach((a, i) => {
-      const sprite = ['Check in', 'Speech check', 'Practice rooms', 'My progress'].indexOf(a.label)
+      const photoIndex = ['Check in', 'Speech check', 'Practice rooms', 'My progress'].indexOf(a.label)
       this.button(
         39 + (i % cols) * step,
         y + Math.floor(i / cols) * (size + 13),
@@ -204,7 +209,7 @@ export class Panel {
         () => this.tap(a),
         a.kind,
         a.detail,
-        sprite,
+        photoIndex,
       )
     })
     if (pages) {

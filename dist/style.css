@@ -1033,6 +1033,15 @@ h2 {
     font-size: 0.84rem;
     padding: 9px;
   }
+  .headtools .authpill {
+    max-width: 96px;
+    padding: 8px 9px;
+    font-size: 0.84rem;
+  }
+  .authTabs button {
+    font-size: 0.9rem;
+    padding: 8px 6px;
+  }
   .brand {
     font-size: 1.19rem;
   }
@@ -1078,6 +1087,8 @@ h2 {
   flex-direction: column;
   gap: 14px;
   width: min(440px, 100%);
+  max-width: 100%;
+  box-sizing: border-box;
   margin: 18px auto 8px;
   text-align: left;
 }
@@ -1089,9 +1100,10 @@ h2 {
   background: #ffffff9c;
   border: var(--line);
   border-radius: 16px;
+  box-sizing: border-box;
 }
 .authTabs button {
-  min-height: 42px;
+  min-height: 44px;
   border-radius: 12px;
   font-weight: 700;
 }
@@ -1118,6 +1130,7 @@ h2 {
   border: var(--line);
   background: #ffffffcc;
   font: inherit;
+  font-size: max(1rem, 16px);
   color: inherit;
   outline: none;
 }
@@ -1133,4 +1146,29 @@ h2 {
   color: #991b1b;
   font-size: 0.92rem;
   font-weight: 600;
+}
+@media (max-width: 610px) {
+  .headtools .authpill {
+    max-width: 112px;
+    min-height: 42px;
+    padding: 8px 10px;
+    font-size: 0.9rem;
+    gap: 5px;
+  }
+}
+@media (max-width: 350px) {
+  header {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .headtools .authpill span {
+    display: none;
+  }
+  .headtools .authpill {
+    width: 38px;
+    height: 38px;
+    min-height: 38px;
+    padding: 0;
+    border-radius: 50%;
+  }
 }

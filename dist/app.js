@@ -29,9 +29,8 @@ const esc = (x) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   )
-const ico = (k) =>
-  k ? `<svg class="ico" aria-hidden="true" viewBox="0 0 24 24">${paths[k] || ''}</svg>` : ''
-const art = (n) => `<span aria-hidden="true" class="art art${n}"></span>`
+const ico = () => ''
+const art = () => ''
 const button = (label, icon, run, kind = '', detail = '') => ({ label, icon, run, kind, detail })
 const fresh = () => ({
   log: [],

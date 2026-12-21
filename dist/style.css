@@ -1343,53 +1343,6 @@ h2 {
 }
 .weightRow meter { width: 100%; }
 .weightRow span:last-child { text-align: right; }
-
-/* Icon-free professional button labels */
-.solo,
-.tile .solo,
-.headtools .solo {
-  width: auto;
-  height: auto;
-  min-height: 36px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  font-size: 0.86rem;
-}
-.solo span {
-  position: static;
-  width: auto;
-  height: auto;
-  overflow: visible;
-  clip-path: none;
-  display: inline;
-}
-.tile .solo {
-  position: static;
-  align-self: flex-end;
-  margin: 0 12px 12px;
-  min-height: 32px;
-  padding: 6px 12px;
-  font-size: 0.8rem;
-}
-@media (max-width: 480px) {
-  .headtools .vr,
-  .headtools .authpill {
-    width: auto;
-    max-width: 112px;
-    padding: 7px 11px;
-    border-radius: 999px;
-    font-size: 0.84rem;
-  }
-  .headtools .vr span,
-  .headtools .authpill span {
-    position: static;
-    width: auto;
-    height: auto;
-    overflow: visible;
-    clip-path: none;
-    display: inline;
-  }
-}
 @media print {
   body:not(.printReview) .progressReport { display: none; }
 }

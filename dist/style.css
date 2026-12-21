@@ -1172,3 +1172,67 @@ h2 {
     border-radius: 50%;
   }
 }
+.reportGrid {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+  text-align: left;
+}
+.reportCard {
+  background: #ffffffbf;
+  border: var(--line);
+  border-radius: 18px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.reportCard h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: #3d4575;
+}
+.reportCard p {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.reportList {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+.reportList li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.93rem;
+}
+.reportCard textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: var(--line);
+  background: #ffffffdc;
+  font: inherit;
+  font-size: max(1rem, 16px);
+  color: inherit;
+  resize: vertical;
+}
+@media print {
+  header,
+  #footer,
+  .panelnav,
+  .choices,
+  #noteForm button {
+    display: none !important;
+  }
+  .panel {
+    box-shadow: none;
+    border: none;
+    margin: 0;
+    width: 100%;
+  }
+}

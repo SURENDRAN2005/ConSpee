@@ -69,6 +69,7 @@ export function freshUserData() {
     focus: null,
     check: null,
     age: null,
+    note: '',
   }
 }
 
@@ -88,5 +89,6 @@ export function sanitizeUserData(raw) {
     focus: typeof raw.focus === 'number' ? raw.focus : null,
     check: raw.check && typeof raw.check === 'object' && !Array.isArray(raw.check) ? raw.check : null,
     age: typeof raw.age === 'number' ? raw.age : null,
+    note: typeof raw.note === 'string' ? raw.note.slice(0, 1000) : '',
   }
 }

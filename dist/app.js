@@ -36,6 +36,7 @@ const fresh = () => ({
   focus: null,
   check: null,
   age: null,
+  note: '',
 })
 let d = fresh(),
   persist = true
@@ -131,6 +132,7 @@ function mergeData(localData, remoteData) {
     focus: remote.focus ?? local.focus,
     check: remoteCheckDate >= localCheckDate ? remote.check : local.check,
     age: remote.age ?? local.age,
+    note: remote.note || local.note || '',
   }
 }
 async function api(url, method = 'GET', body) {
@@ -415,6 +417,12 @@ document.addEventListener('submit', (e) => {
   if (e.target?.id === 'authForm') {
     e.preventDefault()
     submitAuth(e.target)
+  } else if (e.target?.id === 'noteForm') {
+    e.preventDefault()
+    const val = String(new FormData(e.target).get('note') || '').trim().slice(0, 1000)
+    d.note = val
+    save()
+    notify('Saved clinician & practice note.')
   }
 })
 document.addEventListener('keydown', (e) => {
@@ -1011,7 +1019,8 @@ function progress() {
             }),
           ]
         : []),
-      ...(n ? [button('Download report', 'Download', download)] : []),
+      ...(n ? [button('Progress report & clinician review', 'MessageSquareText', to('report'))] : []),
+      ...(n ? [button('Download CSV', 'Download', download)] : []),
       next('Start practice', quick, 'Play'),
     ],
   }
@@ -1376,6 +1385,65 @@ function screen() {
       return installScreen()
     case 'auth':
       return authScreen()
+    case 'report':
+      return reportScreen()
+  }
+}
+function reportScreen() {
+  const n = d.log.length
+  const totalSec = Math.round(d.log.reduce((a, b) => a + (b.stats?.seconds || 0), 0))
+  const speechLogs = d.log.filter((s) => s.stats?.windows)
+  const avgFlagged = speechLogs.length
+    ? Math.round(
+        speechLogs.reduce((a, b) => a + (b.stats.flagged * 100) / b.stats.windows, 0) /
+          speechLogs.length,
+      )
+    : null
+  const paced = d.log.filter((s) => s.stats?.rate)
+  const avgPace = paced.length
+    ? Math.round(paced.reduce((a, b) => a + b.stats.rate, 0) / paced.length)
+    : null
+  const avgConf = n
+    ? Math.round((d.log.reduce((a, b) => a + (b.confidence ?? 1), 0) / (n * 2)) * 100)
+    : null
+  const topRoom = rankRooms(d)[0]
+  const recName = rooms[topRoom.i].name + ' (' + topRoom.pct + '% match)'
+  const recTip = guidance(d.log.find((s) => s.stats)?.stats, d.focus)
+  const scenarios = rooms
+    .map((r) => {
+      const items = d.log.filter((s) => s.room === r.i)
+      if (!items.length) return null
+      const conf = Math.round(
+        (items.reduce((a, b) => a + (b.confidence ?? 1), 0) / (items.length * 2)) * 100,
+      )
+      return `<li><strong>${esc(r.name)}</strong><span>${items.length} ${items.length === 1 ? 'session' : 'sessions'} · ${levels[items[0].level ?? 0]} · ${conf}% confidence</span></li>`
+    })
+    .filter(Boolean)
+    .join('')
+  const psychSummary = d.check
+    ? `Latest check-in: ${d.check.stress ? 'Felt stressed' : 'Felt steady'} · ${d.check.avoid ? 'Some avoidance' : 'Low avoidance'} · Comfort: ${comfortWords[d.check.comfort ?? 1]} · Confidence: ${confidenceWords[d.check.confidence ?? 1]}`
+    : 'No check-in recorded yet.'
+  const html = `<div class="reportGrid">
+    <div class="reportCard"><h3>Speech history</h3><p>${n} saved ${n === 1 ? 'session' : 'sessions'} · ${totalSec}s recorded${avgFlagged != null ? ` · ${avgFlagged}% avg flagged clips` : ''}${avgPace ? ` · ~${avgPace} syllables/min` : ''}</p></div>
+    <div class="reportCard"><h3>Psychological progress</h3><p>${esc(psychSummary)}${avgConf != null ? ` · Overall session confidence: ${avgConf}%` : ''}</p></div>
+    <div class="reportCard"><h3>Scenario-wise results</h3>${scenarios ? `<ul class="reportList">${scenarios}</ul>` : '<p>No practice rooms completed yet.</p>'}</div>
+    <div class="reportCard"><h3>Recommendations</h3><p>Suggested next: <strong>${esc(recName)}</strong>. ${esc(recTip)}</p></div>
+    <form id="noteForm" class="reportCard"><h3>Clinician / personal feedback</h3>
+      <textarea name="note" rows="3" maxlength="1000" placeholder="Add clinician review notes or personal reflections (saved with your account)...">${esc(d.note || '')}</textarea>
+      <button type="submit" class="primary">${ico('Save')}<span>Save note</span></button>
+    </form>
+  </div>`
+  return {
+    title: 'Progress & clinician review',
+    over: user ? 'Synced · ' + (user.name || user.email) : 'Local report',
+    desc: 'Share this summary only with people you choose. This is for practice support, not clinical diagnosis.',
+    html,
+    back: to('progress'),
+    options: [
+      button('Print / Save PDF', 'Save', () => window.print()),
+      button('Download CSV', 'Download', download),
+      button('Back to progress', 'ArrowLeft', to('progress')),
+    ],
   }
 }
 function authScreen() {

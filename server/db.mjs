@@ -47,7 +47,11 @@ export async function getDb() {
       try {
         client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000 })
         await client.connect()
-        const database = client.db(process.env.MONGODB_DB?.trim() || 'conspee')
+        let dbFromUri = ''
+        try {
+          dbFromUri = new URL(uri).pathname.replace(/^\/+/, '').trim()
+        } catch {}
+        const database = client.db(process.env.MONGODB_DB?.trim() || dbFromUri || 'ConSpee')
         await database.collection('users').createIndex({ email: 1 }, { unique: true })
         await database
           .collection('sessions')

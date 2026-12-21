@@ -1496,6 +1496,11 @@ function screen() {
       return {
         title: 'How speech checks work',
         desc: 'The EAF and ReTrace models look at 3-second clips. They can make mistakes. The original model scored 47.68% macro F1 on 4,635 test clips. Quiet gaps are sound estimates. This is for practice only, not diagnosis.',
+        html: `<div class="reportCard"><h3>Project objectives</h3><ul class="reportList">
+          <li><strong>01</strong><span>To develop a custom deep learning model for stuttering detection, event classification and speech fluency assessment.</span></li>
+          <li><strong>02</strong><span>To integrate speech patterns, psychological profiles and individual goals for personalized speaking scenario selection.</span></li>
+          <li><strong>03</strong><span>To provide adaptive conversation training with personalized feedback and continuous progress evaluation.</span></li>
+        </ul></div>`,
         back: to('privacy'),
         options: [button('Back to settings', 'Settings', to('settings'))],
       }

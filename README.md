@@ -2,6 +2,12 @@
 
 [ConSpee](https://conspee.onrender.com/) is an installable speech practice app. The speech and personalization models run on the device. A Node.js server provides optional account and progress sync with MongoDB. Visitors can practise without signing in.
 
+## Objectives
+
+1. **01** — To develop a custom deep learning model for stuttering detection, event classification and speech fluency assessment.
+2. **02** — To integrate speech patterns, psychological profiles and individual goals for personalized speaking scenario selection.
+3. **03** — To provide adaptive conversation training with personalized feedback and continuous progress evaluation.
+
 ## Run locally
 
 1. Install Node.js 22 or later. From this directory run `npm ci` and `npm start`. The default local address is `http://127.0.0.1:8181/`.

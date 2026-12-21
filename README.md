@@ -8,6 +8,26 @@
 2. **02** — To integrate speech patterns, psychological profiles and individual goals for personalized speaking scenario selection.
 3. **03** — To provide adaptive conversation training with personalized feedback and continuous progress evaluation.
 
+## System architecture
+
+```mermaid
+flowchart LR
+  IN["Multimodal Input\nSpeech · Questionnaire · Age · Profession · Goals · History"]
+  SI["Speech Intelligence\nVAD · Multi-scale CNN · TCN + BiGRU · Evidence Fusion"]
+  PI["Psychological Intelligence\nBAB Scoring · Affective · Behavioral · Cognitive · Anxiety · Confidence"]
+  PE["Context-Aware Personalization Engine\nMultimodal Adaptive Fusion · Context-Conditioned Gating · Dynamic User State"]
+  SS["Personalized Scenario Selection\nClassroom · Interview · Public Speaking · One-to-one · Workplace · Online"]
+  AC["Adaptive Conversation Training\nContext Encoding · Question Generation · Voice Response · Feedback"]
+  DL["Dual-Loop Evaluation\nSpeech Evaluation + Psychological Evaluation"]
+  DC["Adaptive Difficulty Controller\nIncrease · Maintain · Reduce · Pause · Update User State"]
+  PR["Progress Report & Clinician Review\nSpeech & Scenario Results · Psychological Progress · Recommendations · Clinician Feedback"]
+
+  IN --> SI --> PE
+  IN --> PI --> PE
+  PE --> SS --> AC --> DL --> DC --> PR
+  DC -. "Adaptive feedback loop" .-> PE
+```
+
 ## Run locally
 
 1. Install Node.js 22 or later. From this directory run `npm ci` and `npm start`. The default local address is `http://127.0.0.1:8181/`.

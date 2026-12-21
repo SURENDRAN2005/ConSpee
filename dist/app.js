@@ -1500,6 +1500,15 @@ function screen() {
           <li><strong>01</strong><span>To develop a custom deep learning model for stuttering detection, event classification and speech fluency assessment.</span></li>
           <li><strong>02</strong><span>To integrate speech patterns, psychological profiles and individual goals for personalized speaking scenario selection.</span></li>
           <li><strong>03</strong><span>To provide adaptive conversation training with personalized feedback and continuous progress evaluation.</span></li>
+        </ul></div>
+        <div class="reportCard"><h3>System architecture</h3><ul class="reportList">
+          <li><strong>1. Multimodal Input</strong><span>Speech, questionnaire, age group, profession, goals &amp; history</span></li>
+          <li><strong>2. Speech &amp; Psychological Intelligence</strong><span>Pause-preserving VAD, CNN–TCN–BiGRU fusion, BAB &amp; ABC profiles</span></li>
+          <li><strong>3. Context-Aware Personalization</strong><span>Masked multimodal adaptive fusion &amp; dynamic user state</span></li>
+          <li><strong>4. Personalized Scenario Selection</strong><span>Ranks 6 3D/VR scenarios &amp; sets starting difficulty</span></li>
+          <li><strong>5. Adaptive Conversation Training</strong><span>Contextual question generation, speech evaluation &amp; feedback</span></li>
+          <li><strong>6. Dual-Loop Evaluation &amp; Controller</strong><span>Speech + comfort/confidence loops (Increase, Maintain, Reduce, Pause)</span></li>
+          <li><strong>7. Progress Report &amp; Clinician Review</strong><span>Trends, scenario results, recommendations &amp; clinician notes</span></li>
         </ul></div>`,
         back: to('privacy'),
         options: [button('Back to settings', 'Settings', to('settings'))],

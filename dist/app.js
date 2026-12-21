@@ -92,7 +92,34 @@ function save() {
     persist = false
     notify('Storage is unavailable. Your changes will last only until you close this page.')
   }
-  if (user) scheduleSync()
+  if (user) syncCloud(true)
+}
+function mergeData(localData, remoteData) {
+  const local = { ...fresh(), ...(localData || {}) }
+  const remote = { ...fresh(), ...(remoteData || {}) }
+  const seen = new Set()
+  const mergedLog = [...(remote.log || []), ...(local.log || [])]
+    .filter((entry) => {
+      if (!entry || typeof entry !== 'object') return false
+      const k = entry.at ?? JSON.stringify(entry)
+      if (seen.has(k)) return false
+      seen.add(k)
+      return true
+    })
+    .sort((a, b) => (b.at || 0) - (a.at || 0))
+    .slice(0, 200)
+  const localCheckDate = local.check?.date || 0
+  const remoteCheckDate = remote.check?.date || 0
+  return {
+    log: mergedLog,
+    auto: remote.auto || local.auto,
+    large: remote.large || local.large,
+    goal: remote.goal ?? local.goal,
+    role: remote.role ?? local.role,
+    focus: remote.focus ?? local.focus,
+    check: remoteCheckDate >= localCheckDate ? remote.check : local.check,
+    age: remote.age ?? local.age,
+  }
 }
 async function api(url, method = 'GET', body) {
   const res = await fetch(url, {
@@ -149,16 +176,17 @@ async function submitAuth(form) {
   authBusy = true
   render()
   try {
-    const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login'
-    const payload = authMode === 'register' ? { email, password, name, data: d } : { email, password }
+    const isReg = authMode === 'register'
+    const endpoint = isReg ? '/api/auth/register' : '/api/auth/login'
+    const payload = isReg ? { email, password, name, data: d } : { email, password }
     const res = await api(endpoint, 'POST', payload)
     user = res.user
-    if (res.data) {
-      d = { ...fresh(), ...res.data }
-      try {
-        localStorage.setItem(key, JSON.stringify(d))
-      } catch {}
-    }
+    const hadLocal = (d.log?.length || 0) > 0 || !!d.check
+    d = isReg ? { ...fresh(), ...(res.data || d) } : mergeData(d, res.data)
+    try {
+      localStorage.setItem(key, JSON.stringify(d))
+    } catch {}
+    if (!isReg && hadLocal) syncCloud(true)
     syncNote = 'Synced to MongoDB Atlas'
     authBusy = false
     home()
@@ -177,6 +205,11 @@ async function signOut() {
   user = null
   syncNote = ''
   authError = ''
+  d = fresh()
+  state = {}
+  try {
+    localStorage.removeItem(key)
+  } catch {}
   home()
   notify('Signed out. You can continue practising as a guest.')
 }

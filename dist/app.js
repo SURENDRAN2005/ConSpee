@@ -341,7 +341,22 @@ function go(p) {
   if (p === 'speech') {
     mode = 'speech'
     turn = 0
-    prompt = 'Tell me about a place you like.'
+    state.seen = []
+    const rIdx = recommend(d),
+      lv = initial(d, rIdx)
+    const q = question(d, rIdx, lv, 0, state.seen)
+    prompt = q.text
+    promptSource = q.source
+    Promise.all([loadPersonal(), loadQuestions()]).then(() => {
+      if (page === 'speech' && turn === 0 && !recording && !busy && promptSource !== 'Guided question') {
+        const nextQ = question(d, rIdx, lv, 0, state.seen)
+        if (nextQ.source === 'Guided question') {
+          prompt = nextQ.text
+          promptSource = nextQ.source
+          render(true)
+        }
+      }
+    })
     warm()
   }
   if (p === 'rooms') getWorld().catch(() => {})
@@ -539,6 +554,18 @@ function begin(preview) {
   pcm = null
   result = null
   go('session')
+  if (!preview?.source && promptSource !== 'Guided question') {
+    Promise.all([loadPersonal(), loadQuestions()]).then(() => {
+      if (page === 'session' && turn === 0 && !recording && !busy && promptSource !== 'Guided question') {
+        const nextQ = question(d, room.i, level, old, state.seen)
+        if (nextQ.source === 'Guided question') {
+          prompt = nextQ.text
+          promptSource = nextQ.source
+          render(true)
+        }
+      }
+    })
+  }
   if (!world)
     getWorld()
       .then(() => {
@@ -776,7 +803,9 @@ function profile() {
 }
 function recorder() {
   const inRoom = page === 'session'
-  const sub = inRoom ? room.name + ' · ' + levels[level] + ' · ' + promptSource : 'Speech check'
+  const sub = inRoom
+    ? room.name + ' · ' + levels[level] + ' · ' + promptSource
+    : 'Speech check · ' + (promptSource || 'Guided question')
   const tip = inRoom
     ? 'Drag to look around. Speak when you’re ready.'
     : 'Answer the question or talk about anything you like for 3 to 60 seconds. Only you can hear your recording.'
@@ -790,11 +819,13 @@ function recorder() {
         turn++
         if (inRoom) begin()
         else {
-          prompt = [
-            'Tell me about a place you like.',
-            'What made you smile today?',
-            'Tell me about someone who helps you.',
-          ][turn % 3]
+          state.seen = state.seen || []
+          state.seen.push(prompt)
+          const rIdx = recommend(d),
+            lv = initial(d, rIdx)
+          const nextQ = question(d, rIdx, lv, turn, state.seen)
+          prompt = nextQ.text
+          promptSource = nextQ.source
           render(true)
         }
       }),

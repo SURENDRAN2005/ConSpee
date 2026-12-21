@@ -250,15 +250,16 @@ function read(text, el, automatic = false) {
   quiet()
   if (was && !automatic && was.text === text) return
   if (!window.speechSynthesis) {
-    notify('Read aloud is unavailable in this browser. Try a browser with an English voice.')
+    if (!automatic) notify('Read aloud is unavailable in this browser. Try a browser with an English voice.')
     return
   }
   const list = speechSynthesis.getVoices(),
     local =
       list.find((x) => x.localService && /^en-IN/i.test(x.lang)) ||
-      list.find((x) => x.localService && /^en/i.test(x.lang))
+      list.find((x) => x.localService && /^en/i.test(x.lang)) ||
+      list.find((x) => /^en/i.test(x.lang))
   if (list.length && !local) {
-    notify('Install an English voice on your device to hear the instructions.')
+    if (!automatic) notify('Install an English voice on your device to hear the instructions.')
     return
   }
   const u = new SpeechSynthesisUtterance(text),
@@ -272,14 +273,17 @@ function read(text, el, automatic = false) {
     if (readId !== id) return
     voice = null
     el?.classList.remove('speaking')
-    if (e.error) notify('No voice was available. Check speech settings on this device.')
+    if (e.error && !automatic && e.error !== 'interrupted' && e.error !== 'canceled') {
+      notify('No voice was available. Check speech settings on this device.')
+    }
   }
   speechSynthesis.speak(u)
 }
-function say() {
+function say(automatic = false) {
   read(
     view.speech || [view.title, view.desc, ...view.options.map((a) => a.label)].join('. '),
     $('.listen'),
+    automatic,
   )
 }
 function tap(a, i) {
@@ -416,7 +420,12 @@ function render(focus = false) {
     world.room(['session', 'solo'].includes(page) ? room : null, people)
     world.show(view, tap, say, home, recording, busy)
   }
-  if (focus && d.auto && !busy && !recording && !['vr'].includes(page)) say()
+  if (focus && !busy && !recording && !['vr'].includes(page)) {
+    if (d.auto) say(true)
+    else if (['session', 'solo', 'speech', 'saved'].includes(page)) {
+      read(view.speech || `${view.title}. ${view.desc}`, $('.listen'), true)
+    }
+  }
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button')
@@ -814,6 +823,7 @@ function recorder() {
           : '<small class="private">' +
             ico('ShieldCheck') +
             'Audio stays on this device. It is discarded when you leave the activity.</small>'),
+    speech: prompt,
     options: controls,
   }
 }
@@ -1071,14 +1081,28 @@ function saveSession(preference) {
 function saved() {
   const { next: lv, stats } = d.log[0]
   const dec = state.decision
+  const top = rankRooms(d)[0]
+  const tip = guidance(stats, d.focus)
+  const recText =
+    dec.action +
+    '. ' +
+    dec.reason +
+    ' ' +
+    tip +
+    (mode === 'room'
+      ? ''
+      : ' Recommended next scenario: ' + rooms[top.i].name + ' (' + top.pct + '% match).')
   return {
     title: persist ? 'Practice saved' : 'Practice complete',
-    desc: dec.action + '. ' + dec.reason,
+    desc: recText,
     over: 'Your progress',
     artwork: 3,
-    html: (state.preview ? `<div class="reportCard followup"><small>Next question · ${levels[lv]}</small>
-      <strong>${esc(state.preview.text)}</strong></div>` : '') +
-      (stats ? '<p class="tip">Your recording has been discarded.</p>' : ''),
+    speech: recText + (state.preview ? ' Next question: ' + state.preview.text : ''),
+    html:
+      (state.preview
+        ? `<div class="reportCard followup"><small>Next question · ${levels[lv]}</small>
+      <strong>${esc(state.preview.text)}</strong></div>`
+        : '') + (stats ? '<p class="tip">Your recording has been discarded.</p>' : ''),
     options: [
       ...(dec.paused ? [next('Take a break', home, 'Pause')] :
         mode === 'room' ? [

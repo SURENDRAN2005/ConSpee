@@ -1,6 +1,18 @@
 import paths from './symbols.js'
 import { Take, warm, dispose, play, silence } from './audio.js'
-import { rooms, roles, levels, types, recommend, initial, adapt, guidance } from './coach.js'
+import {
+  rooms,
+  roles,
+  levels,
+  types,
+  recommend,
+  rankRooms,
+  selectPrompt,
+  initial,
+  adapt,
+  decideAdaptation,
+  guidance,
+} from './coach.js'
 import { S, compute, domains } from './checkin.js'
 
 const $ = (s) => document.querySelector(s),
@@ -463,7 +475,7 @@ function choose(i, lv = initial(d, i)) {
 }
 function begin() {
   const old = d.log.filter((x) => x.room === room.i && x.level === level).length
-  prompt = room.prompts[level][(old + turn) % 3]
+  prompt = selectPrompt(d, room.i, level, old + turn)
   pcm = null
   result = null
   go('session')
@@ -773,11 +785,13 @@ function flagsText(r) {
   return `${r.flagged} of ${r.windows} clips (${Math.round((r.flagged * 100) / r.windows)}%) had a possible repetition, long sound or block.`
 }
 function metrics(r) {
-  return `<div class="metrics">${[
+  const items = [
     [r.seconds.toFixed(1) + 's', 'Recorded'],
     [r.active.toFixed(1) + 's', 'Sound detected'],
     [r.gaps, 'Quiet gaps'],
   ]
+  if (r.rate) items.push([r.rate + '/min', 'Est. pace'])
+  return `<div class="metrics">${items
     .map(([n, t]) => `<div><strong>${n}</strong>${t}</div>`)
     .join('')}</div>`
 }
@@ -862,7 +876,9 @@ function toActivity() {
 function saveSession() {
   const prior = d.log.find((x) => x.room === (mode === 'room' ? room.i : null) && x.stats)?.stats
   const current = mode === 'room' ? level : 0
-  state.next = adapt(current, state.comfort, state.confidence, result, prior)
+  const decision = decideAdaptation(current, state.comfort, state.confidence, result, prior)
+  state.next = decision.next
+  state.decision = decision
   const stats = result ? { ...result, timeline: undefined } : null
   d.log.unshift({
     at: Date.now(),
@@ -887,9 +903,10 @@ function saved() {
     state.comfort === 0
       ? 'You can take a break now. A shorter question is always an option.'
       : guidance(stats, d.focus)
+  const dec = state.decision
   return {
     title: persist ? 'Practice saved' : 'Practice complete',
-    desc,
+    desc: dec ? dec.action + '. ' + dec.reason + ' ' + desc : desc,
     over: 'Your progress',
     artwork: 3,
     html:
@@ -949,13 +966,33 @@ function progress() {
           )
           .join('')}</div><small>Confidence · oldest to newest</small>`
       : ''
+  const speechSessions = d.log.filter((s) => s.stats?.windows)
+  const avgFlagged = speechSessions.length
+    ? Math.round(
+        speechSessions.reduce((a, b) => a + (b.stats.flagged * 100) / b.stats.windows, 0) /
+          speechSessions.length,
+      )
+    : null
+  const roomCounts = rooms
+    .map((r) => ({ name: r.name, count: d.log.filter((s) => s.room === r.i).length }))
+    .filter((x) => x.count > 0)
+  const summaryTip =
+    n > 0
+      ? `<p class="tip">${
+          avgFlagged != null ? 'Avg flagged clips: ' + avgFlagged + '% · ' : ''
+        }${
+          roomCounts.length
+            ? 'Scenarios: ' + roomCounts.map((x) => x.name + ' (' + x.count + ')').join(', ')
+            : 'Speech checks: ' + n
+        }</p>`
+      : ''
   return {
     title: 'My progress',
     desc: t,
-    over: 'On this device',
+    over: user ? 'Synced · ' + (user.name || user.email) : 'On this device',
     back: home,
     artwork: !n ? 3 : null,
-    html: graph,
+    html: graph + summaryTip,
     options: [
       ...choice,
       ...(state.start
@@ -1122,28 +1159,32 @@ function screen() {
     case 'profile':
       return profile()
     case 'rooms': {
-      const i = recommend(d)
+      const ranked = rankRooms(d)
+      const top = ranked[0].i
       return {
         title: 'Practice rooms',
-        desc: 'Pick a place to speak. You can use any room without a headset.',
+        desc: 'Ranked for your goals and comfort. You can use any room without a headset.',
         over: '3D practice',
         back: home,
         style: 'grid rooms',
         options: [
-          ...[rooms[i], ...rooms.filter((r) => r.i !== i)].map((r) =>
-            button(
+          ...ranked.map(({ i, pct }) => {
+            const r = rooms[i]
+            return button(
               r.name,
               r.icon,
               () => {
                 choose(r.i)
                 go('level')
               },
-              r.i === i ? 'sel ' : '',
-              r.i === i
-                ? 'Suggested for you'
-                : 'Up to ' + r.max + (r.max === 1 ? ' listener' : ' listeners'),
-            ),
-          ),
+              r.i === top ? 'sel ' : '',
+              (r.i === top ? 'Best match · ' : '') +
+                pct +
+                '% match · up to ' +
+                r.max +
+                (r.max === 1 ? ' listener' : ' listeners'),
+            )
+          }),
           button('Change preferences', 'SlidersHorizontal', to('profile')),
         ],
       }

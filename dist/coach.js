@@ -156,34 +156,157 @@ export const types = [
   'Extra words or sounds',
 ]
 export const roles = ['Student', 'Job seeker', 'Employed', 'Teacher', 'Other']
+function softmax(scores, mask) {
+  const active = scores.filter((_, i) => !mask || mask[i])
+  if (!active.length) return scores.map(() => 0)
+  const m = Math.max(...active)
+  const exps = scores.map((s, i) => (!mask || mask[i] ? Math.exp(s - m) : 0))
+  const sum = exps.reduce((a, b) => a + b, 0) || 1
+  return exps.map((e) => e / sum)
+}
+/**
+ * M3: Context-Aware Multimodal Fusion Network.
+ * Combines Speech (S), Psychological (P), User profile (U), and History (H)
+ * with masked missing-source handling and Softmax importance weights.
+ */
+export function fuseUserState(d = {}) {
+  const log = Array.isArray(d.log) ? d.log : []
+  const recentSpeech = log.find((s) => s.stats?.windows)
+  const hasS = !!recentSpeech
+  const hasP = !!d.check
+  const hasU = d.role != null || d.goal != null || d.focus != null
+  const hasH = log.length > 0
+
+  const speechStrain = hasS ? Math.min(1, recentSpeech.stats.flagged / recentSpeech.stats.windows) : null
+  const psychStrain = hasP
+    ? Math.min(
+        1,
+        ((d.check.stress ? 0.35 : 0) +
+          (d.check.avoid ? 0.35 : 0) +
+          (d.check.confidence === 0 ? 0.3 : d.check.confidence === 1 ? 0.12 : 0) +
+          (d.check.gentle ? 0.2 : 0)),
+      )
+    : null
+  const historyComfort = hasH
+    ? log.slice(0, 5).reduce((a, b) => a + (b.comfort ?? 1), 0) / (Math.min(5, log.length) * 2)
+    : null
+
+  const rawAlpha = [
+    hasS ? 1.1 + (speechStrain || 0) * 0.6 : -99,
+    hasP ? 1.2 + (psychStrain || 0) * 0.8 : -99,
+    hasU ? 1.0 + (d.goal != null ? 0.35 : 0) : -99,
+    hasH ? 0.9 + Math.min(0.5, log.length * 0.08) : -99,
+  ]
+  const alpha = softmax(rawAlpha, [hasS, hasP, hasU, hasH])
+  const ease = Boolean(
+    d.check?.stress || d.check?.avoid || d.check?.confidence === 0 || d.check?.gentle,
+  )
+  const readiness = Math.max(
+    0,
+    Math.min(
+      1,
+      0.65 -
+        (psychStrain ?? 0.25) * 0.45 -
+        (speechStrain ?? 0.2) * 0.25 +
+        ((historyComfort ?? 0.5) - 0.5) * 0.3,
+    ),
+  )
+  return {
+    alpha: { S: alpha[0], P: alpha[1], U: alpha[2], H: alpha[3] },
+    ease,
+    readiness,
+    speechStrain,
+    psychStrain,
+    historyComfort,
+  }
+}
+/**
+ * M4: Personalized Scenario Ranking Network.
+ * Returns all 6 scenarios sorted by suitability score and percentage match.
+ */
+export function rankRooms(d = {}) {
+  const fused = fuseUserState(d)
+  const roleTarget = [1, 2, 4, 3, 0][d.role]
+  const log = Array.isArray(d.log) ? d.log : []
+  const last = log.find((s) => s.room != null)
+  const scored = rooms.map(({ i }) => {
+    const history = log.filter((s) => s.room === i)
+    let score =
+      (d.goal === i ? 12 : 0) +
+      (roleTarget === i ? 4 : 0) +
+      (fused.ease && i === 0 ? 5 : 0) +
+      (i === 0 ? 1 : 0)
+    score += last?.room === i && last.comfort > 0 ? 2 : 0
+    score -= Math.min(2, history.length * 0.3)
+    const pct = Math.max(42, Math.min(98, Math.round(52 + score * 2.6)))
+    return { i, score, pct }
+  })
+  return scored.sort((a, b) => b.score - a.score)
+}
 export function recommend(d) {
-  const focus = [1, 2, 4, 3, 0][d.role],
-    last = d.log.find((s) => s.room != null)
-  return rooms
-    .map(({ i }) => {
-      const history = d.log.filter((s) => s.room === i)
-      const ease = d.check?.stress || d.check?.avoid || d.check?.confidence === 0
-      let score =
-        (d.goal === i ? 12 : 0) + (focus === i ? 4 : 0) + (ease && i === 0 ? 5 : 0) + (i === 0 ? 1 : 0)
-      score += last?.room === i && last.comfort > 0 ? 2 : 0
-      score -= Math.min(2, history.length * 0.3)
-      return { i, score }
-    })
-    .sort((a, b) => b.score - a.score)[0].i
+  return rankRooms(d)[0].i
 }
 export function initial(d, i) {
   const last = d.log.find((s) => s.room === i)
-  if (d.check?.stress || d.check?.avoid || d.check?.confidence === 0 || d.check?.gentle) return 0
+  if (fuseUserState(d).ease) return 0
   return last?.next ?? 0
 }
-export function adapt(level, comfort, confidence, result, prior) {
-  if (comfort === 0 || confidence === 0) return Math.max(0, level - 1)
+/**
+ * M5: Contextual Question / Prompt Selector.
+ * Adapts prompt order to user role and avoids repeating the previous prompt.
+ */
+export function selectPrompt(d, roomIdx, level, turn = 0) {
+  const bank = rooms[roomIdx]?.prompts[level] || rooms[0].prompts[0]
+  const lastPrompt = d?.log?.[0]?.prompt
+  const offset = d?.role != null ? d.role % bank.length : 0
+  const idx = (turn + offset) % bank.length
+  if (bank[idx] === lastPrompt && bank.length > 1) return bank[(idx + 1) % bank.length]
+  return bank[idx]
+}
+/**
+ * M6: Dual-Loop Adaptive Controller (Speech + Psychological loops).
+ */
+export function decideAdaptation(level, comfort, confidence, result, prior) {
+  if (comfort === 0) {
+    return {
+      next: Math.max(0, level - 1),
+      action: level === 0 ? 'Pause or rest' : 'Reduce difficulty',
+      reason: 'Your comfort comes first, so we are keeping things gentler next.',
+    }
+  }
+  if (confidence === 0) {
+    return {
+      next: Math.max(0, level - 1),
+      action: level === 0 ? 'Maintain gentle pace' : 'Reduce difficulty',
+      reason: 'Building confidence at an easier pace helps speech feel steadier.',
+    }
+  }
   const caution =
     result &&
     (!result.windows ||
       result.failed ||
       (prior?.windows && result.flagged / result.windows > prior.flagged / prior.windows + 0.25))
-  return comfort === 2 && confidence === 2 && !caution ? Math.min(2, level + 1) : level
+  if (comfort === 2 && confidence === 2 && !caution) {
+    const next = Math.min(2, level + 1)
+    return {
+      next,
+      action: next > level ? 'Increase difficulty' : 'Maintain challenge',
+      reason:
+        next > level
+          ? 'Both your comfort and speech steadiness were strong—ready for the next step.'
+          : 'You are doing well at the highest practice level.',
+    }
+  }
+  return {
+    next: level,
+    action: 'Maintain difficulty',
+    reason: caution
+      ? 'You felt okay, so we will stay at this level while your speech settles.'
+      : 'Staying at this pace gives you a steady, comfortable rhythm.',
+  }
+}
+export function adapt(level, comfort, confidence, result, prior) {
+  return decideAdaptation(level, comfort, confidence, result, prior).next
 }
 export function guidance(result, focus) {
   const counts = result?.counts

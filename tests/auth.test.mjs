@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { createAppServer } from '../server/index.mjs'
+import { fuseUserState, rankRooms, selectPrompt, decideAdaptation } from '../dist/coach.js'
+import { summary } from '../dist/dsp.js'
 import {
   freshUserData,
   hashPassword,
@@ -166,3 +168,27 @@ function makeMockDb() {
 }
 
 console.log('Auth security and API routes OK')
+
+// 5. ANSIT-Net M1 DSP pace + M3/M4/M5/M6 modules
+{
+  const fused = fuseUserState({ role: 1, goal: 2, check: { stress: true, confidence: 0 }, log: [] })
+  assert.equal(fused.ease, true)
+  assert.ok(Math.abs(fused.alpha.S + fused.alpha.P + fused.alpha.U + fused.alpha.H - 1) < 1e-6)
+  assert.equal(fused.alpha.S, 0) // missing Speech source is masked
+
+  const ranked = rankRooms({ role: 1, goal: 2, log: [] })
+  assert.equal(ranked.length, 6)
+  assert.equal(ranked[0].i, 2)
+  assert.ok(ranked[0].pct >= ranked[1].pct)
+
+  const p1 = selectPrompt({ role: 1, log: [{ prompt: 'Please introduce yourself.' }] }, 2, 0, 0)
+  assert.ok(typeof p1 === 'string' && p1.length > 0)
+
+  const dec = decideAdaptation(1, 0, 1, null, null)
+  assert.equal(dec.next, 0)
+  assert.equal(dec.action, 'Reduce difficulty')
+
+  const s = summary(new Float32Array(32000).fill(0.03))
+  assert.ok('rate' in s && 'syllables' in s)
+}
+console.log('ANSIT-Net M1-M6 modules OK')

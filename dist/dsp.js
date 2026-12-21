@@ -217,7 +217,10 @@ export function summary(x) {
   let active = 0,
     gaps = 0,
     quiet = 0,
-    last = -1
+    last = -1,
+    syllables = 0,
+    lastPeak = -6,
+    armed = true
   energy.forEach((v, i) => {
     if (v > cut) {
       active++
@@ -225,8 +228,18 @@ export function summary(x) {
         gaps++
         quiet += i - last - 1
       }
+      if (armed && v > cut * 1.35 && i - lastPeak >= 6 && (i === 0 || v >= energy[i - 1])) {
+        syllables++
+        lastPeak = i
+        armed = false
+      }
       last = i
+    } else {
+      armed = true
     }
+    if (!armed && i > 0 && v < energy[i - 1] * 0.72) armed = true
   })
-  return { seconds: x.length / 16000, active: active / 50, gaps, quiet: quiet / 50 }
+  const activeSec = active / 50
+  const rate = activeSec >= 0.5 ? Math.round((syllables * 60) / activeSec) : 0
+  return { seconds: x.length / 16000, active: activeSec, gaps, quiet: quiet / 50, syllables, rate }
 }

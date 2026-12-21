@@ -880,18 +880,38 @@ function replay(data = pcm) {
     notify('Playback is unavailable on this device.')
   }
 }
+function speechOutputsHtml(r) {
+  const pct = r.windows ? Math.round((r.flagged * 100) / r.windows) + '%' : '—'
+  const c = r.counts || [0, 0, 0, 0, 0]
+  const rows = [
+    ['Sound repetition', c[2] + (c[2] === 1 ? ' clip' : ' clips')],
+    ['Word repetition', c[3] + (c[3] === 1 ? ' clip' : ' clips')],
+    ['Prolongation (Long sounds)', c[0] + (c[0] === 1 ? ' clip' : ' clips')],
+    ['Block', c[1] + (c[1] === 1 ? ' clip' : ' clips')],
+    ['Interjection', c[4] + (c[4] === 1 ? ' clip' : ' clips')],
+    ['Affected clip %', pct],
+    ['Event duration', (r.eventSeconds ?? 0).toFixed(1) + 's'],
+    ['Pause duration (VAD)', r.quiet.toFixed(1) + 's (' + r.gaps + ' gaps)'],
+    ['Speaking rate', r.rate ? r.rate + ' syl/min (' + r.syllables + ' est. syl)' : '—'],
+    ['Est. %SS (rough)', r.syllables ? r.estSS + '% (' + (r.estStuttered ?? 0) + '/' + r.syllables + ')' : '—'],
+    ['Speech transcription', 'Not in offline M1 checkpoint'],
+  ]
+  return `<div class="reportCard"><h3>Speech analysis outputs</h3><ul class="reportList">${rows
+    .map(([k, v]) => `<li><strong>${esc(k)}</strong><span>${esc(v)}</span></li>`)
+    .join('')}</ul></div>`
+}
 function review() {
   const r = result,
     desc =
       flagsText(r) +
-      ' Each clip is 3 seconds. This is a rough estimate, not a diagnosis or a percentage of syllables.'
+      ' Each clip is 3 seconds. Pause-preserving VAD keeps internal pauses for block detection. Rough practice estimate, not a clinical diagnosis.'
+  const summaryText = `Sound rep: ${r.counts?.[2] || 0}, Word rep: ${r.counts?.[3] || 0}, Prolongation: ${r.counts?.[0] || 0}, Block: ${r.counts?.[1] || 0}, Interjection: ${r.counts?.[4] || 0}. Pause ${r.quiet.toFixed(1)}s, Event ${(r.eventSeconds ?? 0).toFixed(1)}s, Rate ${r.rate || 0} syl/min, Est %SS ${r.estSS || 0}%.`
   return {
     title: 'Your speech check',
     over: mode === 'room' ? room.name : 'Recording complete',
     desc,
-    xrText:
-      desc + ' ' + r.seconds.toFixed(1) + ' seconds. ' + r.gaps + ' quiet gaps. ' + guidance(r, d.focus),
-    html: metrics(r) + '<p class="tip">' + guidance(r, d.focus) + '</p>',
+    xrText: desc + ' ' + summaryText + ' ' + guidance(r, d.focus),
+    html: metrics(r) + speechOutputsHtml(r) + '<p class="tip">' + guidance(r, d.focus) + '</p>',
     back: toActivity,
     options: [
       next('How did it feel?', to('comfort'), 'Heart'),

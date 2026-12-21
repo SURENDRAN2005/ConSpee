@@ -36,7 +36,7 @@ const art = (n) => `<img class="art" src="${activityPhotos[n]}" alt="" width="89
 const button = (label, icon, run, kind = '', detail = '') => ({ label, icon, run, kind, detail })
 const fresh = () => ({
   log: [],
-  auto: false,
+  auto: true,
   large: false,
   goal: null,
   role: null,
@@ -452,8 +452,9 @@ function render(focus = false) {
     world.show(view, tap, say, home, recording, busy)
   }
   if (focus && !busy && !recording && !['vr'].includes(page)) {
-    if (d.auto) say(true)
-    else if (['session', 'solo', 'speech', 'saved'].includes(page)) {
+    if (d.auto) {
+      if (page !== 'home' || lastPage) say(true)
+    } else if (['session', 'solo', 'speech', 'saved'].includes(page)) {
       read(view.speech || `${view.title}. ${view.desc}`, $('.listen'), true)
     }
   }
@@ -485,6 +486,12 @@ document.addEventListener('input', (e) => {
       el.textContent = k === 'speech' ? state.sim[k] + '%' : state.sim[k] + '/10'
     })
   }
+})
+document.addEventListener('focusin', (e) => {
+  if (!d.auto || recording || busy) return
+  const field = e.target?.closest?.('.field')
+  const label = field?.querySelector('span')?.textContent?.trim()
+  if (label) read(label, null, true)
 })
 document.addEventListener('submit', (e) => {
   if (e.target?.id === 'feedback' || e.target?.id === 'simForm') {
@@ -870,7 +877,7 @@ function recorder() {
           : '<small class="private">' +
             ico('ShieldCheck') +
             'Audio stays on this device. It is discarded when you leave the activity.</small>'),
-    speech: prompt,
+    speech: prompt + '. ' + controls.map((a) => a.label).join('. '),
     options: controls,
   }
 }

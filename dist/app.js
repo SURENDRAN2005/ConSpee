@@ -1610,20 +1610,38 @@ function simulatorScreen() {
 function reportScreen() {
   const n = d.log.length
   const totalSec = Math.round(d.log.reduce((a, b) => a + (b.stats?.seconds || 0), 0))
-  const speechLogs = d.log.filter((s) => s.stats?.windows)
-  const avgFlagged = speechLogs.length
-    ? Math.round(
-        speechLogs.reduce((a, b) => a + (b.stats.flagged * 100) / b.stats.windows, 0) /
-          speechLogs.length,
-      )
+  const recent = d.log.slice(0, 8).reverse()
+  const speechLogs = recent.filter((s) => s.stats?.windows)
+  const clipPcts = speechLogs.map((s) => Math.round((s.stats.flagged * 100) / s.stats.windows))
+  const clipDelta = clipPcts.length >= 2 ? clipPcts.at(-1) - clipPcts[0] : null
+  const avgFlagged = clipPcts.length
+    ? Math.round(clipPcts.reduce((a, b) => a + b, 0) / clipPcts.length)
     : null
   const paced = d.log.filter((s) => s.stats?.rate)
   const avgPace = paced.length
     ? Math.round(paced.reduce((a, b) => a + b.stats.rate, 0) / paced.length)
     : null
-  const avgConf = n
-    ? Math.round((d.log.reduce((a, b) => a + (b.confidence ?? 1), 0) / (n * 2)) * 100)
-    : null
+  const confPts = recent.map((s) => Math.round((s.confidence ?? 1) * 4 + 1))
+  const confDelta = confPts.length >= 2 ? confPts.at(-1) - confPts[0] : null
+  const anxPts = recent.map((s) => (s.comfort === 0 ? 8 : s.comfort === 1 ? 5 : 2))
+  const anxDelta = anxPts.length >= 2 ? anxPts.at(-1) - anxPts[0] : null
+
+  const speechChart = clipPcts.length
+    ? `<div class="chart">${clipPcts
+        .map((p, i) => `<i style="height:${Math.max(12, Math.min(100, p))}%" title="S${i + 1}: ${p}%"></i>`)
+        .join('')}</div><small>Affected clip % · S1–S${clipPcts.length}</small>`
+    : '<p>Complete a speech check to see affected clip % trends.</p>'
+
+  const psychChart = recent.length
+    ? `<div class="chart dualChart">${recent
+        .map((s, i) => {
+          const c = Math.round(((s.confidence ?? 1) * 4 + 1) * 10)
+          const a = (s.comfort === 0 ? 8 : s.comfort === 1 ? 5 : 2) * 10
+          return `<span class="barPair" title="S${i + 1}: Confidence ${c / 10}/10, Strain ${a / 10}/10"><i class="barConf" style="height:${c}%"></i><i class="barAnx" style="height:${a}%"></i></span>`
+        })
+        .join('')}</div><small>Confidence (purple) &amp; Strain/Anxiety (coral) · S1–S${recent.length}</small>`
+    : '<p>Complete a session to see psychological progress.</p>'
+
   const topRoom = rankRooms(d)[0]
   const recName = rooms[topRoom.i].name + ' (' + topRoom.pct + '% match)'
   const recTip = guidance(d.log.find((s) => s.stats)?.stats, d.focus)
@@ -1631,10 +1649,11 @@ function reportScreen() {
     .map((r) => {
       const items = d.log.filter((s) => s.room === r.i)
       if (!items.length) return null
+      const status = items.length >= 2 || (items[0].comfort ?? 0) >= 2 ? 'Completed' : 'In progress'
       const conf = Math.round(
         (items.reduce((a, b) => a + (b.confidence ?? 1), 0) / (items.length * 2)) * 100,
       )
-      return `<li><strong>${esc(r.name)}</strong><span>${items.length} ${items.length === 1 ? 'session' : 'sessions'} · ${levels[items[0].level ?? 0]} · ${conf}% confidence</span></li>`
+      return `<li><strong>${esc(r.name)}</strong><span>${status} · ${items.length} ${items.length === 1 ? 'session' : 'sessions'} · ${conf}% confidence</span></li>`
     })
     .filter(Boolean)
     .join('')
@@ -1670,25 +1689,38 @@ function reportScreen() {
       ].filter(Boolean)
     : []
   const psychSummary = psychParts.length ? psychParts.join(' · ') : 'No check-in recorded yet.'
-  const html = `<div class="reportGrid">
-    <div class="reportCard"><h3>Speech history</h3><p>${n} saved ${n === 1 ? 'session' : 'sessions'} · ${totalSec}s recorded${avgFlagged != null ? ` · ${avgFlagged}% avg flagged clips` : ''}${avgPace ? ` · ~${avgPace} syllables/min` : ''}</p></div>
-    <div class="reportCard"><h3>Psychological progress</h3><p>${esc(psychSummary)}${avgConf != null ? ` · Overall session confidence: ${avgConf}%` : ''}</p></div>
-    <div class="reportCard"><h3>Scenario-wise results</h3>${scenarios ? `<ul class="reportList">${scenarios}</ul>` : '<p>No practice rooms completed yet.</p>'}</div>
+  const html = `<div class="metrics kpiRow">
+    <div><strong>${clipDelta != null ? (clipDelta > 0 ? '+' : '') + clipDelta + ' pp' : avgFlagged != null ? avgFlagged + '%' : '—'}</strong>Affected clips</div>
+    <div><strong>${confDelta != null ? (confDelta > 0 ? '+' : '') + confDelta + ' pts' : confPts.length ? confPts.at(-1) + '/10' : '—'}</strong>Confidence</div>
+    <div><strong>${anxDelta != null ? (anxDelta > 0 ? '+' : '') + anxDelta + ' pts' : anxPts.length ? anxPts.at(-1) + '/10' : '—'}</strong>Anxiety / strain</div>
+    <div><strong>${n}</strong>Sessions</div>
+  </div>
+  <div class="reportGrid">
+    <div class="reportCard"><h3>Speech progress – Affected clip percentage</h3>${speechChart}<p>${totalSec}s recorded${avgPace ? ` · ~${avgPace} syllables/min` : ''}</p></div>
+    <div class="reportCard"><h3>Psychological progress</h3>${psychChart}<p>${esc(psychSummary)}</p></div>
+    <div class="reportCard"><h3>Scenario-wise performance</h3>${scenarios ? `<ul class="reportList">${scenarios}</ul>` : '<p>No practice rooms completed yet.</p>'}</div>
     <div class="reportCard"><h3>Recommendations</h3><p>Suggested next: <strong>${esc(recName)}</strong>. ${esc(recTip)}</p></div>
     <form id="noteForm" class="reportCard"><h3>Clinician / personal feedback</h3>
       <textarea name="note" rows="3" maxlength="1000" placeholder="Add clinician review notes or personal reflections (saved with your account)...">${esc(d.note || '')}</textarea>
       <button type="submit" class="primary">${ico('Save')}<span>Save note</span></button>
     </form>
+    <label class="reportCard consentRow"><input type="checkbox" id="shareConsent" ${state.consent ? 'checked' : ''} onchange="window._conspeeConsent=this.checked" /><span>I consent to export or share this summary for clinician review. (Practice support only, not clinical diagnosis.)</span></label>
   </div>`
   return {
     title: 'Progress & clinician review',
     over: user ? 'Synced · ' + (user.name || user.email) : 'Local report',
-    desc: 'Share this summary only with people you choose. This is for practice support, not clinical diagnosis.',
+    desc: 'Session history, scenario-specific progress, speech metrics, recommendations and clinician feedback.',
     html,
     back: to('progress'),
     options: [
-      button('Print / Save PDF', 'Save', () => window.print()),
-      button('Download CSV', 'Download', download),
+      button('Print / Save PDF', 'Save', () => {
+        if (!window._conspeeConsent) return notify('Please tick the consent box before exporting or sharing.')
+        window.print()
+      }),
+      button('Download CSV', 'Download', () => {
+        if (!window._conspeeConsent) return notify('Please tick the consent box before exporting or sharing.')
+        download()
+      }),
       button('Back to progress', 'ArrowLeft', to('progress')),
     ],
   }

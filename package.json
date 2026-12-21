@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server/index.mjs",
     "test": "node tests/smoke.mjs && node tests/auth.test.mjs && node tests/personal.test.mjs && node tests/report.test.mjs",
-    "test:browser": "node tests/practice.mjs",
+    "test:browser": "node tests/practice.mjs && node tests/e2e-auth.test.mjs",
     "cache": "node build/cache.mjs"
   },
   "dependencies": {

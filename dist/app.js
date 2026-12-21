@@ -226,6 +226,7 @@ async function signOut() {
   user = null
   syncNote = ''
   authError = ''
+  authMode = 'login'
   d = fresh()
   state = {}
   try {

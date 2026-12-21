@@ -78,7 +78,11 @@ function googleRedirectUri(req) {
   const proto =
     String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() ||
     (process.env.NODE_ENV === 'production' ? 'https' : 'http')
-  return `${proto}://${req.headers.host || '127.0.0.1:8181'}/api/auth/google/callback`
+  const host =
+    String(req.headers['x-forwarded-host'] || '').split(',')[0].trim() ||
+    req.headers.host ||
+    '127.0.0.1:8181'
+  return `${proto}://${host}/api/auth/google/callback`
 }
 function sendRedirect(res, location, cookies = []) {
   const headers = { Location: location, 'Cache-Control': 'no-store' }

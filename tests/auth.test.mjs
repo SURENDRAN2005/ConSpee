@@ -174,6 +174,54 @@ function makeMockDb() {
 
 console.log('Auth security and API routes OK')
 
+// 4b. Google OAuth redirect & callback flow
+{
+  const db = makeMockDb()
+  const srv = createAppServer({
+    resolveDb: async () => db,
+    dbStatus: () => ({ configured: true, connected: true, error: null }),
+    getGoogleCreds: () => ({ clientId: 'gid', clientSecret: 'gsecret' }),
+    fetchImpl: async (url) => {
+      if (String(url).includes('oauth2.googleapis.com/token')) {
+        return new Response(JSON.stringify({ access_token: 'gtok' }), { status: 200 })
+      }
+      return new Response(
+        JSON.stringify({ sub: 'sub-1', email: 'googleuser@example.com', name: 'Google User', email_verified: true }),
+        { status: 200 },
+      )
+    },
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${srv.address().port}`
+
+  const start = await fetch(base + '/api/auth/google', { redirect: 'manual' })
+  assert.equal(start.status, 302)
+  const loc = new URL(start.headers.get('location'))
+  assert.equal(loc.hostname, 'accounts.google.com')
+  const stateVal = loc.searchParams.get('state')
+  const stateCookie = start.headers.get('set-cookie').split(';')[0]
+
+  const cb = await fetch(`${base}/api/auth/google/callback?code=abc&state=${encodeURIComponent(stateVal)}`, {
+    redirect: 'manual',
+    headers: { Cookie: stateCookie },
+  })
+  assert.equal(cb.status, 302)
+  assert.equal(cb.headers.get('location'), '/')
+  const sessionCookie = cb.headers
+    .getSetCookie()
+    .map((c) => c.split(';')[0])
+    .find((c) => c.startsWith('conspee_session='))
+  assert.ok(sessionCookie)
+
+  const me = await fetch(base + '/api/auth/me', { headers: { Cookie: sessionCookie } })
+  const meJson = await me.json()
+  assert.equal(meJson.user.email, 'googleuser@example.com')
+  assert.equal(meJson.googleEnabled, true)
+
+  await new Promise((r) => srv.close(r))
+}
+console.log('Google OAuth routes OK')
+
 // 5. ANSIT-Net M1 DSP pace + M3/M4/M5/M6 modules
 {
   const fused = fuseUserState({ role: 1, goal: 2, check: { stress: true, confidence: 0 }, log: [] })

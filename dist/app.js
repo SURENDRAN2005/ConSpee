@@ -83,6 +83,7 @@ let mode = 'speech',
   authMode = 'login',
   authError = '',
   authBusy = false,
+  googleEnabled = false,
   syncTimer = null,
   syncNote = ''
 const date = (t) =>
@@ -173,8 +174,20 @@ async function syncCloud(quietMode = false) {
   }
 }
 async function hydrateAuth() {
+  const params = new URLSearchParams(location.search)
+  const errCode = params.get('authError')
+  if (errCode) {
+    history.replaceState({}, '', location.pathname)
+    authError =
+      errCode === 'google_not_configured'
+        ? 'Google sign-in is not configured on this server yet (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).'
+        : 'Google sign-in could not be completed. Please try again.'
+    page = 'auth'
+    render(true)
+  }
   try {
     const res = await api('/api/auth/me')
+    googleEnabled = Boolean(res.googleEnabled)
     if (res.user) {
       user = res.user
       if (res.data) {
@@ -184,6 +197,8 @@ async function hydrateAuth() {
         } catch {}
       }
       syncNote = 'Synced to MongoDB Atlas'
+      render()
+    } else if (page === 'auth') {
       render()
     }
   } catch {}
@@ -399,6 +414,7 @@ function dashboard() {
     options: [
       button('Start practice', 'Play', quick),
       ...options,
+      button(user ? 'Account · ' + (user.name || user.email.split('@')[0]) : 'Sign in', 'UserRound', to('auth')),
       button('Settings', 'Settings', to('settings')),
     ],
   }
@@ -1786,25 +1802,44 @@ function authScreen() {
     }
   }
   const isReg = authMode === 'register'
+  const googleSvg = '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path fill="#4285F4" d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.5a4.7 4.7 0 0 1-2 3.1v2.6h3.2c1.9-1.8 3.1-4.4 3.1-7.6z"/><path fill="#34A853" d="M12 22c2.7 0 5-.9 6.7-2.4l-3.2-2.6c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.8-4.3H2.9v2.7A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.2 13.7a6 6 0 0 1 0-3.4V7.6H2.9a10 10 0 0 0 0 8.8l3.3-2.7z"/><path fill="#EA4335" d="M12 6c1.5 0 2.8.5 3.9 1.5l2.9-2.9A10 10 0 0 0 2.9 7.6l3.3 2.7C7 7.8 9.3 6 12 6z"/></svg>'
   const tabs = `<div class="authTabs">
     <button type="button" class="${!isReg ? 'sel' : ''}" data-a="${actions.push(button('Sign in', null, () => { authMode = 'login'; authError = ''; render(true) })) - 1}">Sign in</button>
     <button type="button" class="${isReg ? 'sel' : ''}" data-a="${actions.push(button('Create account', null, () => { authMode = 'register'; authError = ''; render(true) })) - 1}">Create account</button>
   </div>`
-  const form = `<form id="authForm" class="authBox">
-    ${tabs}
-    ${isReg ? '<label class="field"><span>Name (optional)</span><input name="name" type="text" autocomplete="name" maxlength="60" placeholder="Your name" /></label>' : ''}
-    <label class="field"><span>Email</span><input name="email" type="email" required autocomplete="email" placeholder="you@example.com" /></label>
-    <label class="field"><span>Password</span><input name="password" type="password" required minlength="8" autocomplete="${isReg ? 'new-password' : 'current-password'}" placeholder="At least 8 characters" /></label>
-    ${authError ? `<p class="authError" role="alert">${esc(authError)}</p>` : ''}
-    <button type="submit" class="primary" ${authBusy ? 'disabled' : ''}>${ico(isReg ? 'UserRound' : 'Lock')}<span>${authBusy ? 'Please wait…' : isReg ? 'Create account' : 'Sign in'}</span></button>
-  </form>`
+  const googleBtn = `<button type="button" class="glass googleBtn" data-a="${actions.push(button('Continue with Google', null, () => {
+    if (!googleEnabled) {
+      authError = 'Google sign-in is not configured on this server yet (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).'
+      render()
+      return
+    }
+    location.href = '/api/auth/google'
+  })) - 1}">${googleSvg}<span>Continue with Google</span></button>`
+  const form = `<div class="authBox">
+    ${googleBtn}
+    <div class="authOr"><span>or</span></div>
+    <form id="authForm" class="authForm">
+      ${tabs}
+      ${isReg ? '<label class="field"><span>Name (optional)</span><input name="name" type="text" autocomplete="name" maxlength="60" placeholder="Your name" /></label>' : ''}
+      <label class="field"><span>Email</span><input name="email" type="email" required autocomplete="email" placeholder="you@example.com" /></label>
+      <label class="field"><span>Password</span><input name="password" type="password" required minlength="8" autocomplete="${isReg ? 'new-password' : 'current-password'}" placeholder="At least 8 characters" /></label>
+      ${authError ? `<p class="authError" role="alert">${esc(authError)}</p>` : ''}
+      <button type="submit" class="primary" ${authBusy ? 'disabled' : ''}>${ico(isReg ? 'UserRound' : 'Lock')}<span>${authBusy ? 'Please wait…' : isReg ? 'Create account' : 'Sign in'}</span></button>
+    </form>
+  </div>`
   return {
     title: isReg ? 'Create an account' : 'Sign in to ConSpee',
     over: 'Optional cloud sync',
     desc: 'Save your preferences, check-ins and practice summaries to MongoDB Atlas, or continue as a guest.',
+    xrText: 'Exit VR to sign in with email or Google, or continue as a guest.',
     html: form,
     back: home,
-    options: [button('Continue as guest', 'ArrowLeft', home)],
+    options: [
+      ...(world?.active()
+        ? [next('Exit VR to sign in', () => navigator.xr && world?.active() && go('home'), 'Glasses')]
+        : []),
+      button('Continue as guest', 'ArrowLeft', home),
+    ],
   }
 }
 

@@ -1024,7 +1024,8 @@ h1 {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.authBox {
+.authBox,
+.authForm {
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1033,6 +1034,28 @@ h1 {
   box-sizing: border-box;
   margin: 18px auto 8px;
   text-align: left;
+}
+.authForm {
+  margin: 0;
+}
+.googleBtn {
+  width: 100%;
+  justify-content: center;
+  font-weight: 700;
+}
+.authOr {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.authOr::before,
+.authOr::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #c7d0e8;
 }
 .authTabs {
   display: grid;

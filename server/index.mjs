@@ -14,6 +14,7 @@ import {
 } from './security.mjs'
 
 const SESSION_COOKIE = 'conspee_session'
+const OAUTH_STATE_COOKIE = 'conspee_oauth_state'
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const MAX_BODY_BYTES = 1024 * 1024
 
@@ -61,6 +62,30 @@ function parseCookies(req) {
   return out
 }
 
+function oauthStateCookieHeader(value, maxAgeSeconds) {
+  const parts = [
+    `${OAUTH_STATE_COOKIE}=${encodeURIComponent(value)}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+    `Max-Age=${maxAgeSeconds}`,
+  ]
+  if (process.env.NODE_ENV === 'production') parts.push('Secure')
+  return parts.join('; ')
+}
+function googleRedirectUri(req) {
+  if (process.env.GOOGLE_REDIRECT_URI?.trim()) return process.env.GOOGLE_REDIRECT_URI.trim()
+  const proto =
+    String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() ||
+    (process.env.NODE_ENV === 'production' ? 'https' : 'http')
+  return `${proto}://${req.headers.host || '127.0.0.1:8181'}/api/auth/google/callback`
+}
+function sendRedirect(res, location, cookies = []) {
+  const headers = { Location: location, 'Cache-Control': 'no-store' }
+  if (cookies.length) headers['Set-Cookie'] = cookies
+  res.writeHead(302, headers)
+  res.end()
+}
 function sessionCookieHeader(token, maxAgeSeconds) {
   const parts = [
     `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
@@ -131,6 +156,13 @@ export function createAppServer(opts = {}) {
   const resolveDb = opts.resolveDb || getDb
   const dbStatus = opts.dbStatus || getDbStatus
   const distDir = path.resolve(opts.distDir || path.resolve(process.cwd(), 'dist'))
+  const fetchImpl = opts.fetchImpl || fetch
+  const getGoogleCreds =
+    opts.getGoogleCreds ||
+    (() => ({
+      clientId: process.env.GOOGLE_CLIENT_ID?.trim() || '',
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || '',
+    }))
 
   return http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
@@ -141,7 +173,14 @@ export function createAppServer(opts = {}) {
         if (pathname === '/api/health' && req.method === 'GET') {
           await resolveDb()
           const { configured, connected } = dbStatus()
-          return sendJson(res, 200, { ok: true, configured, connected, revision: process.env.RENDER_GIT_COMMIT ?? null })
+          const { clientId, clientSecret } = getGoogleCreds()
+          return sendJson(res, 200, {
+            ok: true,
+            configured,
+            connected,
+            googleEnabled: Boolean(clientId && clientSecret),
+            revision: process.env.RENDER_GIT_COMMIT ?? null,
+          })
         }
 
         const db = await resolveDb()
@@ -155,12 +194,105 @@ export function createAppServer(opts = {}) {
         }
 
         if (pathname === '/api/auth/me' && req.method === 'GET') {
+          const { clientId, clientSecret } = getGoogleCreds()
+          const googleEnabled = Boolean(clientId && clientSecret)
           const auth = await getAuthenticatedSession(req, db)
-          if (!auth) return sendJson(res, 200, { user: null })
+          if (!auth) return sendJson(res, 200, { user: null, googleEnabled })
           return sendJson(res, 200, {
             user: publicUser(auth.user),
             data: sanitizeUserData(auth.user.data),
+            googleEnabled,
           })
+        }
+
+        if (pathname === '/api/auth/google' && req.method === 'GET') {
+          const { clientId, clientSecret } = getGoogleCreds()
+          if (!clientId || !clientSecret) {
+            return sendRedirect(res, '/?authError=google_not_configured')
+          }
+          const oauthState = newSessionToken()
+          const params = new URLSearchParams({
+            client_id: clientId,
+            redirect_uri: googleRedirectUri(req),
+            response_type: 'code',
+            scope: 'openid email profile',
+            state: oauthState,
+            prompt: 'select_account',
+          })
+          return sendRedirect(
+            res,
+            'https://accounts.google.com/o/oauth2/v2/auth?' + params.toString(),
+            [oauthStateCookieHeader(oauthState, 600)],
+          )
+        }
+
+        if (pathname === '/api/auth/google/callback' && req.method === 'GET') {
+          const { clientId, clientSecret } = getGoogleCreds()
+          if (!clientId || !clientSecret) {
+            return sendRedirect(res, '/?authError=google_not_configured')
+          }
+          const code = url.searchParams.get('code') || ''
+          const returnedState = url.searchParams.get('state') || ''
+          const expectedState = parseCookies(req)[OAUTH_STATE_COOKIE] || ''
+          const clearState = oauthStateCookieHeader('', 0)
+          if (!code || !returnedState || !expectedState || returnedState !== expectedState) {
+            return sendRedirect(res, '/?authError=google_failed', [clearState])
+          }
+          const tokenRes = await fetchImpl('https://oauth2.googleapis.com/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              code,
+              client_id: clientId,
+              client_secret: clientSecret,
+              redirect_uri: googleRedirectUri(req),
+              grant_type: 'authorization_code',
+            }),
+          })
+          const tokenJson = await tokenRes.json().catch(() => ({}))
+          if (!tokenRes.ok || !tokenJson.access_token) {
+            return sendRedirect(res, '/?authError=google_failed', [clearState])
+          }
+          const userRes = await fetchImpl('https://openidconnect.googleapis.com/v1/userinfo', {
+            headers: { Authorization: 'Bearer ' + tokenJson.access_token },
+          })
+          const profile = await userRes.json().catch(() => ({}))
+          const email = normalizeEmail(profile.email)
+          if (!userRes.ok || !email || profile.email_verified === false) {
+            return sendRedirect(res, '/?authError=google_failed', [clearState])
+          }
+          const name = typeof profile.name === 'string' ? profile.name.trim().slice(0, 60) : ''
+          const now = new Date()
+          let user = await db.collection('users').findOne({ email })
+          if (!user) {
+            const doc = {
+              email,
+              name,
+              googleId: String(profile.sub || ''),
+              authProvider: 'google',
+              data: freshUserData(),
+              createdAt: now,
+              updatedAt: now,
+            }
+            const inserted = await db.collection('users').insertOne(doc)
+            user = { _id: inserted.insertedId, ...doc }
+          } else {
+            await db.collection('users').updateOne(
+              { _id: user._id },
+              {
+                $set: {
+                  googleId: String(profile.sub || user.googleId || ''),
+                  name: user.name || name,
+                  updatedAt: now,
+                },
+              },
+            )
+          }
+          const sessionToken = await createSession(db, user._id)
+          return sendRedirect(res, '/', [
+            clearState,
+            sessionCookieHeader(sessionToken, Math.floor(SESSION_TTL_MS / 1000)),
+          ])
         }
 
         if (pathname === '/api/auth/register' && req.method === 'POST') {

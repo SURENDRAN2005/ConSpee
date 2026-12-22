@@ -72,9 +72,7 @@ export function init(notify) {
     dirty = true,
     drag,
     zoom = 1,
-    still = false,
-    avatarState = 'idle',
-    mouthLevel = 0
+    still = false
   const xr = renderer.xr,
     panel = new Panel(rig, fire),
     hands = []
@@ -315,18 +313,9 @@ export function init(notify) {
       for (const o of listeners) {
         if (!o.node.visible || !o.head) continue
         const phase = t * 0.00065 + o.node.userData.order * 2.4
-        const isLead = o.node.userData.order === 1
-        const amp = isLead && avatarState === 'speaking' ? Math.min(1, mouthLevel) : 0
-        const nod = isLead && avatarState === 'thinking' ? 0.04 * Math.sin(t * 0.003) : 0
-        const tilt = isLead && avatarState === 'listening' ? 0.05 : 0
-        o.head.rotation.y = o.y + 0.027 * Math.sin(phase) + nod
+        o.head.rotation.y = o.y + 0.027 * Math.sin(phase)
         o.head.rotation.x =
-          o.x +
-          tilt +
-          0.017 * Math.sin(phase * 1.5) +
-          0.046 * Math.pow(Math.max(0, Math.sin(phase * 0.74)), 18) +
-          amp * 0.09
-        o.head.scale.y = 1 + amp * 0.05
+          o.x + 0.017 * Math.sin(phase * 1.5) + 0.046 * Math.pow(Math.max(0, Math.sin(phase * 0.74)), 18)
         dirty = true
       }
     }
@@ -420,11 +409,6 @@ export function init(notify) {
     room,
     active: () => xr.isPresenting,
     show: (v, tap, say, home, rec, busy) => panel.update(v, tap, say, home, rec, busy, !!desired),
-    setAvatarState: (stateName = 'idle', level = 0) => {
-      avatarState = stateName
-      mouthLevel = level
-      dirty = true
-    },
     time: (t) => panel.time(t),
     notice: (s) => panel.notice(s),
   }

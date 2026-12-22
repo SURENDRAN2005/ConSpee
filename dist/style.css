@@ -1308,6 +1308,90 @@ h1 {
 }
 .weightRow meter { width: 100%; }
 .weightRow span:last-child { text-align: right; }
+
+/* Overall Progress Ring & Bars */
+.overviewCard {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 20px;
+  align-items: center;
+  background: linear-gradient(135deg, #ffffffea, var(--lavender));
+}
+.ringWrap {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  display: grid;
+  place-items: center;
+}
+.progRing {
+  width: 112px;
+  height: 112px;
+}
+.ringText {
+  position: absolute;
+  text-align: center;
+  line-height: 1.1;
+}
+.ringText strong {
+  display: block;
+  font-size: 1.45rem;
+  color: var(--ink);
+}
+.ringText small {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.overviewMeta h3 {
+  margin: 0 0 2px;
+}
+.overviewMeta > p {
+  margin: 0 0 10px;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.progBars {
+  display: grid;
+  gap: 8px;
+}
+.progBarTop {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.86rem;
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+.progTrack {
+  height: 9px;
+  border-radius: 999px;
+  background: #e4e6fa;
+  overflow: hidden;
+}
+.progTrack i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+.barBlue {
+  background: linear-gradient(90deg, var(--blue), #5c7cfa);
+}
+.barPurple {
+  background: linear-gradient(90deg, #9b8df8, var(--accent));
+}
+.barCoral {
+  background: linear-gradient(90deg, var(--peach), #f47c5d);
+}
+@media (max-width: 540px) {
+  .overviewCard {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+  }
+  .overviewMeta {
+    width: 100%;
+    text-align: left;
+  }
+}
 @media print {
   body:not(.printReview) .progressReport { display: none; }
 }

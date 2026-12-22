@@ -61,11 +61,47 @@ export function reportHtml(d, esc, date) {
   const recommended = rankRooms(d)[0]
   const stats = d.log.map(r => r.stats).filter(Boolean)
   const avgRate = mean(stats.map(s => s.rate || null))
+  const avgClip = mean(clips)
+  const fluencyPct = avgClip != null ? Math.max(0, Math.min(100, 100 - avgClip)) : null
+  const avgConf = mean(confidence)
+  const confidencePct = avgConf != null ? Math.max(0, Math.min(100, avgConf * 10)) : null
+  const avgAnx = mean(anxiety)
+  const anxietyPct = avgAnx != null ? Math.max(0, Math.min(100, avgAnx * 10)) : null
+  const parts = [fluencyPct, confidencePct, anxietyPct != null ? 100 - anxietyPct : null].filter(Number.isFinite)
+  const overallPct = parts.length ? Math.round(parts.reduce((a, b) => a + b, 0) / parts.length) : null
+  const ringDash = 264
+  const ringOffset = overallPct != null ? Math.round(ringDash * (1 - overallPct / 100)) : ringDash
+  const bar = (label, pct, cls) => `<div class="progBarRow">
+    <div class="progBarTop"><span>${label}</span><strong>${pct != null ? pct + '%' : '—'}</strong></div>
+    <div class="progTrack"><i class="${cls}" style="width:${pct ?? 0}%"></i></div>
+  </div>`
+  const overviewCard = `<section class="reportCard wide overviewCard">
+    <div class="ringWrap">
+      <svg class="progRing" viewBox="0 0 100 100" aria-hidden="true">
+        <defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#8db9f0"/><stop offset="55%" stop-color="#6b6ef0"/><stop offset="100%" stop-color="#f4977e"/></linearGradient></defs>
+        <circle cx="50" cy="50" r="42" fill="none" stroke="#e4e6fa" stroke-width="10"/>
+        <circle cx="50" cy="50" r="42" fill="none" stroke="url(#ringGrad)" stroke-width="10" stroke-linecap="round" stroke-dasharray="${ringDash}" stroke-dashoffset="${ringOffset}" transform="rotate(-90 50 50)"/>
+      </svg>
+      <div class="ringText"><strong>${overallPct != null ? overallPct + '%' : '—'}</strong><small>Overall</small></div>
+    </div>
+    <div class="overviewMeta">
+      <h3>Overall Progress</h3>
+      <p>${d.log.length} saved ${d.log.length === 1 ? 'session' : 'sessions'} · ${completed} completed</p>
+      <div class="progBars">
+        ${bar('Fluency', fluencyPct, 'barBlue')}
+        ${bar('Confidence', confidencePct, 'barPurple')}
+        ${bar('Anxiety (lower is better)', anxietyPct, 'barCoral')}
+      </div>
+    </div>
+  </section>`
   const history = d.log.map(r => `<li><strong>${esc(date(r.at))} · ${esc(rooms[r.room]?.name || 'Speech check')}</strong>
     <span>${esc(levels[r.level])} · ${r.completed == null ? 'Completion unreported' : r.completed ? 'Completed' : 'In progress'}</span>
     <span>Affected clips ${value(clip(r), '%')} · Anxiety ${value(r.anxiety, '/10')} · Confidence ${value(r.confidence10, '/10')} · Participation ${value(r.participation, '/10')}</span>
     <span>${esc(r.prompt)}${r.action ? ' · ' + esc(r.action) : ''}</span></li>`).join('')
   return `<p class="tip">Last ${recent.length} saved turns, oldest first. Changes compare first and last available values. A dash means no measurement.</p>
+  <div class="reportGrid reviewGrid">
+    ${overviewCard}
+  </div>
   <div class="metrics kpiRow">
     <div><strong>${change(clips, '%', ' pp')}</strong>Affected clips</div>
     <div><strong>${change(confidence, '/10', ' pts')}</strong>Confidence</div>

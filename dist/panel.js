@@ -82,9 +82,9 @@ export class Panel {
     if (this.v?.title !== v.title) this.start = 0
     Object.assign(this, { v, tap, say, home, rec, busy, inRoom })
     if (!rec) this.timeText = ''
-    this.surface.scale.setScalar(inRoom ? 0.74 : 1)
-    this.surface.position.set(0, inRoom ? -0.57 : -0.055, inRoom ? -1.14 : -1.43)
-    this.surface.rotation.x = inRoom ? 0.46 : 0
+    this.surface.scale.setScalar(inRoom ? 0.72 : 1)
+    this.surface.position.set(inRoom ? -0.92 : 0, inRoom ? -0.18 : -0.055, inRoom ? -1.08 : -1.43)
+    this.surface.rotation.set(inRoom ? 0.14 : 0, inRoom ? 0.48 : 0, 0)
     this.draw()
   }
   rect(x, y, w, h, r, fill) {

@@ -84,7 +84,7 @@ export async function warmVendorAiCache(onProgress) {
     let res = await cache.match(url)
     if (!res) {
       const fetched = await fetch(url)
-      if (!fetched.ok) throw new Error(`Failed to fetch runtime asset: ${VENDOR_AI_ASSETS[i]}`)
+      if (!fetched.ok) continue
       res = fetched.clone()
       await cache.put(url, fetched)
     }

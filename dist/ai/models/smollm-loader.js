@@ -1,9 +1,17 @@
-import { pipeline, env } from '../../vendor/ai/transformers.web.min.js'
-
 export const SMOLLM_MODEL_ID = 'onnx-community/SmolLM2-135M-Instruct-ONNX-MHA'
+const CDN_TRANSFORMERS =
+  'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.web.min.js'
 
 let generatorPromise = null
 let activeDevice = 'wasm'
+
+async function getTransformers() {
+  try {
+    return await import('../../vendor/ai/transformers.web.min.js')
+  } catch {
+    return await import(CDN_TRANSFORMERS)
+  }
+}
 
 async function pickDevice() {
   if (typeof navigator !== 'undefined' && navigator.gpu?.requestAdapter) {
@@ -18,10 +26,15 @@ async function pickDevice() {
 export async function loadSmolLM(onProgress) {
   if (generatorPromise) return generatorPromise
   generatorPromise = (async () => {
+    const { pipeline, env } = await getTransformers()
     env.allowLocalModels = false
     env.useBrowserCache = true
     if (env.backends?.onnx?.wasm) {
-      env.backends.onnx.wasm.wasmPaths = new URL('../../vendor/ai/', import.meta.url).href
+      const localWasm = new URL('../../vendor/ai/', import.meta.url).href
+      try {
+        const probe = await fetch(localWasm + 'ort-wasm-simd-threaded.jsep.mjs', { method: 'HEAD' })
+        if (probe.ok) env.backends.onnx.wasm.wasmPaths = localWasm
+      } catch {}
       env.backends.onnx.wasm.proxy = false
     }
     const device = await pickDevice()

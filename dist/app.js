@@ -3,6 +3,7 @@ import { activityPhotos } from './photos.js'
 import { topicOf } from './questions.js'
 import { reportHtml, sessionCsv } from './report.js'
 import { Take, warm, dispose, play, silence } from './audio.js'
+import { conversationManager } from './ai/index.js'
 import {
   rooms,
   roles,
@@ -251,8 +252,15 @@ async function signOut() {
   home()
   notify('Signed out. You can continue practising as a guest.')
 }
+conversationManager.setAvatarHook((mouthLevel, avatarState) => {
+  world?.setAvatarState?.(avatarState, mouthLevel)
+})
+conversationManager.subscribe(() => {
+  if (page === 'buddy' || page === 'xrBuddy') render()
+})
 function quiet() {
   readId++
+  conversationManager.stopSpeaking()
   if (voice) {
     speechSynthesis.cancel()
     voice = null
@@ -414,6 +422,7 @@ function dashboard() {
     options: [
       button('Start practice', 'Play', quick),
       ...options,
+      button('ConSpee AI Buddy', 'Sparkles', to('buddy')),
       button(user ? 'Account · ' + (user.name || user.email.split('@')[0]) : 'Sign in', 'UserRound', to('auth')),
       button('Settings', 'Settings', to('settings')),
     ],
@@ -436,7 +445,7 @@ function dashboard() {
  </svg>
  <div class="heroCopy"><h1>Speak at your <em>own pace.</em></h1>
  <p>Build speaking confidence with gentle, guided practice.</p>
- <div class="cta">${btn(button('Start practice', 'Play', quick, 'primary'))}${btn(hear(), 'glass')}</div></div>
+ <div class="cta">${btn(button('Start practice', 'Play', quick, 'primary'))}${btn(button('AI Buddy', 'Sparkles', to('buddy')), 'glass')}${btn(hear(), 'glass')}</div></div>
  </section>
  <section class="explore"><h2>Explore ConSpee</h2>
  <div class="tiles">${options.map((a, i) => `<article class="tile t${i}"><button class="tilelink" data-a="${actions.push(a) - 1}">${art(i)}<strong>${a.label}</strong><span>${a.detail}</span></button>${btn(button('Hear ' + a.label, 'Volume2', () => read(a.label + '. ' + a.detail + '.', document.querySelector('.t' + i + ' .listen')), 'solo listen'))}</article>`).join('')}</div></section></div>`
@@ -524,6 +533,13 @@ document.addEventListener('submit', (e) => {
   if (e.target?.id === 'authForm') {
     e.preventDefault()
     submitAuth(e.target)
+  } else if (e.target?.id === 'buddyForm') {
+    e.preventDefault()
+    const input = e.target.querySelector('[name=buddyInput]')
+    const text = String(input?.value || '').trim()
+    if (!text) return
+    input.value = ''
+    conversationManager.answerQuestion(text, d)
   } else if (e.target?.id === 'noteForm') {
     e.preventDefault()
     const val = String(new FormData(e.target).get('note') || '').trim().slice(0, 1000)
@@ -877,6 +893,18 @@ function recorder() {
       }),
       ...(inRoom
         ? [
+            button('AI Buddy', 'Sparkles', () => {
+              if (world?.active()) {
+                if (!conversationManager.getState().active) {
+                  conversationManager.startConversation(d, room.i, level)
+                }
+                go('xrBuddy')
+              } else {
+                conversationManager.state.scenario = room.i
+                conversationManager.state.level = level
+                go('buddy')
+              }
+            }),
             button('Practise without mic', 'MicOff', to('solo')),
             button('Change room settings', 'SlidersHorizontal', to('level')),
           ]
@@ -1560,6 +1588,7 @@ function screen() {
           button('My preferences', 'SlidersHorizontal', to('profile')),
           button('How practice adapts', 'Info', to('personalization')),
           button('Adaptive difficulty simulator', 'Gauge', to('simulator')),
+          button('ConSpee AI Buddy', 'Sparkles', to('buddy')),
           button('Psychological profile', 'Heart', () => {
             state = {
               step: 0,
@@ -1654,6 +1683,196 @@ function screen() {
       return personalization()
     case 'simulator':
       return simulatorScreen()
+    case 'buddy':
+      return buddyScreen()
+    case 'xrBuddy':
+      return xrBuddyScreen()
+  }
+}
+function buddyScreen() {
+  const ai = conversationManager.getState()
+  const mb = (ai.cachedBytes / (1024 * 1024)).toFixed(1)
+  const diffNames = ['Beginner', 'Intermediate', 'Advanced']
+  const voices = conversationManager.tts.getVoices()
+  const srSupported = conversationManager.input.supportsSpeechRecognition()
+  const historyHtml = ai.history.length
+    ? `<div class="buddyChat">${ai.history
+        .map(
+          (m) =>
+            `<div class="buddyMsg ${m.role === 'user' ? 'user' : 'ai'}"><strong>${
+              m.role === 'user' ? 'You' : 'AI Buddy'
+            }</strong><span>${esc(m.content)}</span></div>`,
+        )
+        .join('')}</div>`
+    : '<p class="tip">Start a conversation or ask a question below. Works with SmolLM2-135M + KittenTTS Nano locally, or with the reviewed practice bank.</p>'
+
+  const setupHtml = `<div class="reportCard">
+    <h3>AI Buddy Models (Optional · &lt; 300 MB)</h3>
+    <p>${esc(ai.progressText)}${ai.cachedBytes ? ` · ${mb} MB cached` : ''}${ai.ready ? ` · ${ai.device.toUpperCase()}` : ''}</p>
+    ${ai.downloading ? `<progress max="100" value="${ai.progressPct}" style="width:100%"></progress>` : ''}
+    ${ai.error ? `<p class="authError" role="alert">${esc(ai.error)}</p>` : ''}
+    <div class="buddyRow">
+      ${
+        !ai.ready
+          ? btn(button(ai.downloading ? 'Downloading…' : 'Enable AI Buddy', 'Sparkles', () => conversationManager.enable(), 'primary'))
+          : ''
+      }
+      ${
+        ai.cachedBytes || ai.ready
+          ? btn(button('Delete AI cache', 'Trash2', () => conversationManager.clearCache()))
+          : ''
+      }
+    </div>
+  </div>`
+
+  const controlsHtml = `<div class="reportCard buddyControls">
+    <div class="buddyGrid">
+      <label class="field"><span>Scenario</span>
+        <select onchange="window._buddyScenario(this.value)">${rooms
+          .map((r) => `<option value="${r.i}" ${r.i === ai.scenario ? 'selected' : ''}>${esc(r.name)}</option>`)
+          .join('')}</select>
+      </label>
+      <label class="field"><span>Difficulty</span>
+        <select onchange="window._buddyDiff(this.value)">${diffNames
+          .map((name, idx) => `<option value="${idx}" ${idx === ai.level ? 'selected' : ''}>${esc(name)}</option>`)
+          .join('')}</select>
+      </label>
+      <label class="field"><span>AI Voice</span>
+        <select onchange="window._buddyVoice(this.value)">${voices
+          .map((v) => `<option value="${v}" ${v === ai.voice ? 'selected' : ''}>${esc(v)}</option>`)
+          .join('')}</select>
+      </label>
+      <label class="field"><span>Speed (${ai.speed.toFixed(1)}x)</span>
+        <input type="range" min="0.7" max="1.3" step="0.1" value="${ai.speed}" onchange="window._buddySpeed(this.value)" />
+      </label>
+    </div>
+    ${ai.currentQuestion ? `<p class="buddyPrompt"><strong>Current question:</strong> ${esc(ai.currentQuestion)}</p>` : ''}
+    ${ai.caption ? `<p class="tip" aria-live="polite">Caption: ${esc(ai.caption)}</p>` : ''}
+    <p class="tip">Status: ${ai.thinking ? 'AI thinking…' : ai.speaking ? 'Speaking…' : ai.listening ? 'Listening…' : ai.paused ? 'Paused' : 'Ready'}${ai.benchmarks.qaLatencyMs ? ` · QA ${ai.benchmarks.qaLatencyMs} ms` : ''}${ai.benchmarks.qgLatencyMs ? ` · QG ${ai.benchmarks.qgLatencyMs} ms` : ''}${ai.benchmarks.ttsLatencyMs ? ` · TTS ${ai.benchmarks.ttsLatencyMs} ms` : ''}</p>
+    ${historyHtml}
+    <form id="buddyForm" class="buddyForm">
+      <input name="buddyInput" type="text" maxlength="400" autocomplete="off" placeholder="Ask a question or type your answer…" />
+      <button type="submit" class="primary">${ico('MessageCircle')}<span>Send</span></button>
+    </form>
+    ${!srSupported ? '<small>Browser voice transcription is unavailable here; type your reply above or use microphone recording in Practice rooms.</small>' : ''}
+  </div>`
+
+  window._buddyScenario = (v) => {
+    conversationManager.state.scenario = Number(v)
+    render()
+  }
+  window._buddyDiff = (v) => conversationManager.setDifficulty(Number(v), d)
+  window._buddyVoice = (v) => conversationManager.setVoice(v)
+  window._buddySpeed = (v) => conversationManager.setSpeechSpeed(Number(v))
+
+  return {
+    title: 'ConSpee AI Buddy',
+    over: ai.ready ? 'Local SmolLM2 + KittenTTS' : 'Reviewed question mode',
+    desc: 'Ask speaking-practice questions, generate personalized prompts, and hear local AI voice responses.',
+    html: setupHtml + controlsHtml,
+    back: home,
+    options: [
+      next(ai.active ? 'Generate Question' : 'Start AI Conversation', () => {
+        if (ai.active) conversationManager.generateNextQuestion(d)
+        else conversationManager.startConversation(d, ai.scenario, ai.level)
+      }, 'Sparkles'),
+      ...(srSupported
+        ? [
+            button(ai.listening ? 'Stop Dictation' : 'Speak Response', 'Mic', () => {
+              if (ai.listening) {
+                conversationManager.input.stopDictation()
+                conversationManager._patch({ listening: false, avatarState: 'idle' })
+                return
+              }
+              conversationManager._patch({ listening: true, avatarState: 'listening' })
+              conversationManager.input.startDictation({
+                onFinal: (txt) => {
+                  const inp = $('#buddyForm input[name=buddyInput]')
+                  if (inp) inp.value = txt
+                },
+                onError: (msg) => notify(msg),
+                onEnd: (txt) => {
+                  conversationManager._patch({ listening: false, avatarState: 'idle' })
+                  if (txt) conversationManager.answerQuestion(txt, d)
+                },
+              })
+            }),
+          ]
+        : []),
+      ...(ai.speaking
+        ? [button('Stop Voice', 'Square', () => conversationManager.stopSpeaking())]
+        : [button('Replay', 'RotateCcw', () => conversationManager.tts.replaySpeech())]),
+      button('Enter 3D / VR Room', 'Glasses', () => {
+        choose(ai.scenario, ai.level)
+        begin()
+      }),
+    ],
+  }
+}
+
+function xrBuddyScreen() {
+  const ai = conversationManager.getState()
+  const diffNames = ['Beginner', 'Intermediate', 'Advanced']
+  const statusLine = ai.thinking
+    ? 'AI thinking…'
+    : ai.speaking
+      ? 'Voice playing…'
+      : ai.listening
+        ? 'Listening…'
+        : ai.paused
+          ? 'Conversation paused'
+          : 'Ready'
+  const textSummary = [
+    ai.currentQuestion ? 'Question: ' + ai.currentQuestion : 'Start AI Conversation to hear a question.',
+    ai.caption ? 'Caption: ' + ai.caption : ai.lastAnswer ? 'Answer: ' + ai.lastAnswer : '',
+    'Status: ' + statusLine,
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  return {
+    title: ai.currentQuestion || 'ConSpee AI Buddy (WebXR)',
+    over: `${rooms[ai.scenario]?.name || 'Room'} · ${diffNames[ai.level]}`,
+    desc: statusLine + (ai.lastAnswer ? ' — ' + ai.lastAnswer : ''),
+    xrText: textSummary,
+    back: () => go('session'),
+    options: [
+      next(ai.active ? 'Generate Next Question' : 'Start AI Conversation', () => {
+        if (ai.active) conversationManager.generateNextQuestion(d)
+        else conversationManager.startConversation(d, ai.scenario, ai.level)
+      }, 'Sparkles'),
+      button('Ask Question', 'CircleHelp', () =>
+        conversationManager.answerQuestion('What should I say first in this situation?', d),
+      ),
+      button('Answer Question', 'Mic', () => {
+        if (conversationManager.input.supportsSpeechRecognition()) {
+          conversationManager._patch({ listening: true, avatarState: 'listening' })
+          conversationManager.input.startDictation({
+            onError: (msg) => notify(msg),
+            onEnd: (txt) => {
+              conversationManager._patch({ listening: false, avatarState: 'idle' })
+              if (txt) conversationManager.answerQuestion(txt, d)
+            },
+          })
+        } else {
+          go('session')
+          notify('Voice dictation unavailable in this headset; use Start recording or type in PWA.')
+        }
+      }),
+      button('Repeat Question', 'RotateCcw', () => conversationManager.repeatQuestion()),
+      button('Stop Speaking', 'Square', () => conversationManager.stopSpeaking()),
+      button('Change Difficulty', 'SlidersHorizontal', () => {
+        const nextLv = (ai.level + 1) % 3
+        level = nextLv
+        conversationManager.setDifficulty(nextLv, d)
+      }),
+      button('Skip Question', 'ChevronRight', () => conversationManager.skipQuestion(d)),
+      button('Pause Conversation', 'Pause', () => conversationManager.pauseConversation()),
+      button('End Conversation', 'X', () => {
+        conversationManager.endConversation()
+        go('session')
+      }),
+    ],
   }
 }
 function personalization() {

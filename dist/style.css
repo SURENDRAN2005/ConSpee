@@ -1381,7 +1381,68 @@ h1 {
 .barCoral {
   background: linear-gradient(90deg, var(--peach), #f47c5d);
 }
+.buddyGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.buddyRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.buddyChat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 10px;
+  border-radius: 14px;
+  background: #f5f6ff;
+}
+.buddyMsg {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: white;
+  border: var(--line);
+}
+.buddyMsg.user {
+  align-self: flex-end;
+  background: #e6ecff;
+}
+.buddyMsg strong {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.buddyForm {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.buddyForm input {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: var(--line);
+  background: white;
+  font: inherit;
+  font-size: max(1rem, 16px);
+}
+.buddyPrompt {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #eef2ff;
+}
 @media (max-width: 540px) {
+  .buddyGrid {
+    grid-template-columns: 1fr;
+  }
   .overviewCard {
     grid-template-columns: 1fr;
     justify-items: center;

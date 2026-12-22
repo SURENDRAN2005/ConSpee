@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     branch: main
-    buildCommand: npm ci --omit=dev
+    buildCommand: npm ci && npm run ai:vendor
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:

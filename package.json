@@ -6,13 +6,17 @@
   "scripts": {
     "start": "node server/index.mjs",
     "test": "node tests/smoke.mjs && node tests/auth.test.mjs && node tests/personal.test.mjs && node tests/report.test.mjs",
-    "test:browser": "node tests/practice.mjs && node tests/e2e-auth.test.mjs",
+    "test:browser": "node tests/practice.mjs && node tests/e2e-auth.test.mjs && node tests/ai-buddy.test.mjs",
+    "ai:vendor": "node build/ai-vendor.mjs",
     "cache": "node build/cache.mjs"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "kitten-tts-js": "^0.1.2",
     "mongodb": "^7.10.1"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
     "playwright-core": "^1.66.1"
   }
 }

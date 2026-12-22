@@ -2,11 +2,17 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 const names = fs
   .readdirSync('dist', { recursive: true })
-  .filter((p) => fs.statSync('dist/' + p).isFile() && p !== 'sw.js' && !p.endsWith('.txt'))
+  .filter(
+    (p) =>
+      fs.statSync('dist/' + p).isFile() &&
+      p !== 'sw.js' &&
+      !p.endsWith('.txt') &&
+      !p.replaceAll('\\', '/').startsWith('vendor/ai/'),
+  )
   .map((p) => './' + p.replaceAll('\\', '/'))
   .sort()
 const main = names.filter(
-  (p) => !/rooms\/|vendor\/|world.js|panel.js|f16|kernel.wasm|speech.json|network.js|analyse.js/.test(p),
+  (p) => !/rooms\/|vendor\/|world.js|panel.js|f16|kernel.wasm|speech.json|network.js|analyse.js|ai\/models\/|ai\/workers\//.test(p),
 )
 const contents = fs.readFileSync('build/sw.in', 'utf8')
 const hash = createHash('sha256').update(contents)

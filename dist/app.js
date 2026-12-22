@@ -498,7 +498,7 @@ function dashboard() {
  <div class="cta">${btn(button('Start practice', 'Play', quick, 'primary'))}${btn(hear(), 'glass')}</div></div>
  </section>
  <section class="explore"><h2>Explore ConSpee</h2>
- <div class="tiles">${options.map((a, i) => `<article class="tile t${i}"><button class="tilelink" data-a="${actions.push(a) - 1}">${art(i)}<strong>${a.label}</strong><span>${a.detail}</span></button>${btn(button('Hear ' + a.label, 'Volume2', () => read(a.label + '. ' + a.detail + '.', document.querySelector('.t' + i + ' .listen')), 'solo listen'))}</article>`).join('')}</div></section></div>`
+ <div class="tiles">${options.map((a, i) => `<article class="tile t${i}"><button class="tilelink" data-a="${actions.push(a) - 1}">${art(i)}<strong>${a.label}</strong><span>${a.detail}</span></button></article>`).join('')}</div></section></div>`
 }
 function render(focus = false) {
   if (page === 'session' && mode !== 'room') {

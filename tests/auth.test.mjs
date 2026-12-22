@@ -17,12 +17,12 @@ import {
 import { readFile } from 'node:fs/promises'
 await loadPersonal(async () => (await readFile('dist/personal.f16')).buffer)
 
-// 1. Security helpers
-const pwHash = hashPassword('correct-horse-battery')
-assert.ok(pwHash.includes(':'))
-assert.equal(verifyPassword('correct-horse-battery', pwHash), true)
-assert.equal(verifyPassword('wrong-password', pwHash), false)
-assert.equal(verifyPassword('anything', 'invalid'), false)
+// 1. Security helpers (Argon2id + legacy scrypt upgrade)
+const pwHash = await hashPassword('correct-horse-battery')
+assert.ok(pwHash.startsWith('$argon2id$'))
+assert.equal(await verifyPassword('correct-horse-battery', pwHash), true)
+assert.equal(await verifyPassword('wrong-password', pwHash), false)
+assert.equal(await verifyPassword('anything', 'invalid'), false)
 
 assert.equal(normalizeEmail('  Alice@Example.COM '), 'alice@example.com')
 assert.equal(normalizeEmail('not-an-email'), null)
@@ -43,34 +43,68 @@ assert.equal(sanitized.auto, true)
 assert.equal(sanitized.goal, 2)
 assert.equal('extra' in sanitized, false)
 
-// 2. Minimal in-memory MongoDB collection mock for HTTP route testing
+// 2. Minimal in-memory MongoDB collection mock for 8-collection HTTP route testing
 function makeMockDb() {
   let seq = 1
-  const store = { users: [], sessions: [] }
+  const store = {}
   const matches = (doc, q) =>
     Object.entries(q).every(([k, v]) => {
       if (v && typeof v === 'object' && '$gt' in v) return doc[k] > v.$gt
       return doc[k] === v
     })
   return {
+    _store: store,
     collection(name) {
-      const list = store[name]
+      const list = (store[name] ??= [])
       return {
         async findOne(q) {
           return list.find((d) => matches(d, q)) || null
+        },
+        find(q) {
+          let rows = list.filter((d) => matches(d, q))
+          let skipN = 0
+          let limitN = rows.length
+          return {
+            sort(spec) {
+              const [[k, dir]] = Object.entries(spec)
+              rows = [...rows].sort((a, b) => (a[k] < b[k] ? -dir : a[k] > b[k] ? dir : 0))
+              return this
+            },
+            skip(n) {
+              skipN = n
+              return this
+            },
+            limit(n) {
+              limitN = n
+              return this
+            },
+            async toArray() {
+              return rows.slice(skipN, skipN + limitN)
+            },
+          }
         },
         async insertOne(doc) {
           const copy = { _id: doc._id || `id-${seq++}`, ...doc }
           list.push(copy)
           return { insertedId: copy._id }
         },
-        async updateOne(q, update) {
-          const hit = list.find((d) => matches(d, q))
+        async updateOne(q, update, opts = {}) {
+          let hit = list.find((d) => matches(d, q))
+          if (!hit && opts.upsert) {
+            hit = { _id: `id-${seq++}`, ...q }
+            if (update.$setOnInsert) Object.assign(hit, update.$setOnInsert)
+            list.push(hit)
+          }
           if (hit && update.$set) Object.assign(hit, update.$set)
         },
         async deleteOne(q) {
           const idx = list.findIndex((d) => matches(d, q))
           if (idx >= 0) list.splice(idx, 1)
+        },
+        async deleteMany(q) {
+          for (let i = list.length - 1; i >= 0; i--) {
+            if (matches(list[i], q)) list.splice(i, 1)
+          }
         },
       }
     },
@@ -168,6 +202,68 @@ function makeMockDb() {
   })
   assert.equal(delRes.status, 200)
   assert.equal((await delRes.json()).data.goal, null)
+
+  // Verify 8-collection sync, idempotency, pagination & secure account deletion
+  const syncPayload = {
+    ...freshUserData(),
+    role: 0,
+    goal: 2,
+    age: 1,
+    check: {
+      stress: true,
+      avoid: false,
+      confidence: 2,
+      date: 1700000000000,
+      domains: { affective: { mean: 2 } },
+    },
+    log: [
+      {
+        client_id: 'turn-unique-1',
+        at: 1700000005000,
+        room: 2,
+        level: 1,
+        prompt: 'Introduce yourself.',
+        comfort: 2,
+        confidence: 2,
+        confidence10: 8,
+        anxiety: 3,
+        completed: true,
+        stats: { seconds: 12, windows: 4, flagged: 1, counts: [1, 0, 0, 0, 0], quiet: 1.5, gaps: 1, rate: 130, syllables: 24, estSS: 4 },
+      },
+    ],
+  }
+  const s1 = await fetch(base + '/api/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: loginCookie },
+    body: JSON.stringify({ data: syncPayload }),
+  })
+  assert.equal(s1.status, 200)
+  // Duplicate sync with same client_id must be idempotent
+  const s2 = await fetch(base + '/api/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: loginCookie },
+    body: JSON.stringify({ data: syncPayload }),
+  })
+  assert.equal(s2.status, 200)
+  assert.equal(db._store.practice_sessions.length, 1)
+  assert.equal(db._store.speech_assessments.length, 1)
+  assert.equal(db._store.psychological_assessments.length, 1)
+  assert.equal(db._store.conversation_sessions.length, 1)
+  assert.equal(db._store.user_profiles.length, 1)
+  assert.equal(db._store.user_preferences.length, 1)
+  assert.equal(db._store.user_progress[0].completed_sessions, 1)
+
+  const sessRes = await fetch(base + '/api/sessions?limit=5&skip=0', { headers: { Cookie: loginCookie } })
+  assert.equal(sessRes.status, 200)
+  assert.equal((await sessRes.json()).sessions.length, 1)
+
+  const delAcct = await fetch(base + '/api/auth/account', {
+    method: 'DELETE',
+    headers: { Cookie: loginCookie },
+  })
+  assert.equal(delAcct.status, 200)
+  assert.equal(db._store.users.length, 0)
+  assert.equal(db._store.practice_sessions.length, 0)
 
   await new Promise((r) => srv.close(r))
 }

@@ -4,6 +4,16 @@ import { topicOf } from './questions.js'
 import { reportHtml, sessionCsv } from './report.js'
 import { Take, warm, dispose, play, silence } from './audio.js'
 import {
+  clearAllIdb,
+  clearPendingSync,
+  countPendingSync,
+  enqueuePendingSync,
+  idbLoadState,
+  idbSaveState,
+  listPendingSync,
+  newClientId,
+} from './sync.js'
+import {
   rooms,
   roles,
   levels,
@@ -107,6 +117,7 @@ function notify(message) {
   alertTimer = setTimeout(() => $('#notice').classList.remove('up'), 4400)
 }
 function save() {
+  d.updatedAt = Date.now()
   try {
     localStorage.setItem(key, JSON.stringify(d))
     persist = true
@@ -114,6 +125,7 @@ function save() {
     persist = false
     notify('Storage is unavailable. Your changes will last only until you close this page.')
   }
+  idbSaveState(d)
   if (user) syncCloud(true)
 }
 function mergeData(localData, remoteData) {
@@ -161,19 +173,49 @@ function scheduleSync() {
 }
 async function syncCloud(quietMode = false) {
   if (!user) return
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const pending = await enqueuePendingSync(d)
+    syncNote = `Offline · ${pending} update${pending === 1 ? '' : 's'} queued locally`
+    if (!quietMode) notify('You are offline. Changes are saved locally and queued to sync.')
+    if (page === 'auth') render()
+    return
+  }
   try {
-    await api('/api/data', 'PUT', { data: d })
-    syncNote = 'Synced to MongoDB Atlas'
+    const res = await api('/api/data', 'PUT', { data: d })
+    await clearPendingSync()
+    syncNote = res.conflict
+      ? 'Kept newer cloud settings · sessions synced'
+      : 'Synced to MongoDB Atlas'
     if (!quietMode) {
       notify('Progress and preferences synced to MongoDB Atlas.')
       if (page === 'auth') render()
     }
   } catch (err) {
-    syncNote = err.message
+    const pending = await enqueuePendingSync(d)
+    syncNote = `Pending sync (${pending} queued)`
     if (!quietMode) notify(err.message)
   }
 }
+async function flushPendingSync() {
+  if (!user || (typeof navigator !== 'undefined' && navigator.onLine === false)) return
+  const items = await listPendingSync()
+  if (!items.length) return
+  try {
+    const me = await api('/api/auth/me')
+    if (!me.user) return
+    const latest = items.at(-1)?.data || d
+    await api('/api/sync', 'POST', { data: latest })
+    await clearPendingSync()
+    syncNote = 'Synced to MongoDB Atlas'
+    notify('Pending offline updates synced to MongoDB Atlas.')
+    if (page === 'auth') render()
+  } catch {}
+}
 async function hydrateAuth() {
+  const idbData = await idbLoadState()
+  if (idbData && (!d.log?.length && !d.check)) {
+    d = mergeData(d, idbData)
+  }
   const params = new URLSearchParams(location.search)
   const errCode = params.get('authError')
   if (errCode) {
@@ -190,18 +232,25 @@ async function hydrateAuth() {
     googleEnabled = Boolean(res.googleEnabled)
     if (res.user) {
       user = res.user
-      if (res.data) {
-        d = { ...fresh(), ...res.data }
+      const pending = await countPendingSync()
+      if (pending > 0) {
+        await flushPendingSync()
+      } else if (res.data) {
+        d = mergeData(d, res.data)
         try {
           localStorage.setItem(key, JSON.stringify(d))
         } catch {}
+        await idbSaveState(d)
       }
-      syncNote = 'Synced to MongoDB Atlas'
+      if (!syncNote) syncNote = 'Synced to MongoDB Atlas'
       render()
     } else if (page === 'auth') {
       render()
     }
-  } catch {}
+  } catch {
+    const pending = await countPendingSync()
+    if (pending > 0) syncNote = `Offline · ${pending} update${pending === 1 ? '' : 's'} queued`
+  }
 }
 async function submitAuth(form) {
   if (authBusy) return
@@ -248,6 +297,7 @@ async function signOut() {
   try {
     localStorage.removeItem(key)
   } catch {}
+  await clearAllIdb()
   home()
   notify('Signed out. You can continue practising as a guest.')
 }
@@ -552,6 +602,9 @@ document.addEventListener('visibilitychange', () => {
     cancelTake()
     notify('Recording stopped when you left the app.')
   }
+})
+window.addEventListener('online', () => {
+  flushPendingSync()
 })
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault()
@@ -1143,6 +1196,7 @@ function saveSession(preference) {
   state.decision = decision
   const stats = result ? { ...result, timeline: undefined } : null
   d.log.unshift({
+    client_id: newClientId('turn'),
     at: Date.now(), room: currentRoom, level: current, prompt, topic, ...details,
     comfort: state.comfort, confidence: state.confidence, next: decision.next,
     action: decision.action, memory: decision.userState, stats, stress: d.check?.stress ?? null,
@@ -1797,6 +1851,20 @@ function authScreen() {
       options: [
         next('Sync now', () => syncCloud(false), 'RefreshCw'),
         button('Sign out', 'LogOut', signOut),
+        button(
+          'Delete account',
+          'Trash2',
+          async () => {
+            try {
+              await api('/api/auth/account', 'DELETE')
+              await signOut()
+              notify('Account and cloud data permanently deleted.')
+            } catch (err) {
+              notify(err.message)
+            }
+          },
+          'danger',
+        ),
         button('Back to home', 'House', home),
       ],
     }

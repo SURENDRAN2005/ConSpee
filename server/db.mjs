@@ -26,6 +26,44 @@ export function loadEnvFile(envPath = path.resolve(process.cwd(), '.env')) {
   }
 }
 
+export const COLLECTIONS = [
+  'users',
+  'user_profiles',
+  'psychological_assessments',
+  'speech_assessments',
+  'practice_sessions',
+  'conversation_sessions',
+  'user_progress',
+  'user_preferences',
+]
+
+export async function ensureIndexes(database) {
+  await Promise.all([
+    database.collection('users').createIndex({ email: 1 }, { unique: true }),
+    database.collection('sessions').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    database.collection('user_profiles').createIndex({ user_id: 1 }, { unique: true }),
+    database.collection('user_preferences').createIndex({ user_id: 1 }, { unique: true }),
+    database.collection('user_progress').createIndex({ user_id: 1 }, { unique: true }),
+    database.collection('psychological_assessments').createIndex({ user_id: 1, completed_at: -1 }),
+    database
+      .collection('psychological_assessments')
+      .createIndex({ user_id: 1, client_id: 1 }, { unique: true, sparse: true }),
+    database.collection('speech_assessments').createIndex({ user_id: 1, created_at: -1 }),
+    database
+      .collection('speech_assessments')
+      .createIndex({ user_id: 1, client_id: 1 }, { unique: true, sparse: true }),
+    database.collection('practice_sessions').createIndex({ user_id: 1, completed_at: -1 }),
+    database.collection('practice_sessions').createIndex({ user_id: 1, scenario: 1, completed_at: -1 }),
+    database
+      .collection('practice_sessions')
+      .createIndex({ user_id: 1, client_id: 1 }, { unique: true, sparse: true }),
+    database.collection('conversation_sessions').createIndex({ user_id: 1, updated_at: -1 }),
+    database
+      .collection('conversation_sessions')
+      .createIndex({ user_id: 1, client_id: 1 }, { unique: true, sparse: true }),
+  ])
+}
+
 let client = null
 let db = null
 let connectPromise = null
@@ -45,17 +83,17 @@ export async function getDb() {
   if (!connectPromise) {
     connectPromise = (async () => {
       try {
-        client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000 })
+        client = new MongoClient(uri, {
+          serverSelectionTimeoutMS: 5000,
+          maxPoolSize: 10,
+        })
         await client.connect()
         let dbFromUri = ''
         try {
           dbFromUri = new URL(uri).pathname.replace(/^\/+/, '').trim()
         } catch {}
-        const database = client.db(process.env.MONGODB_DB?.trim() || dbFromUri || 'ConSpee')
-        await database.collection('users').createIndex({ email: 1 }, { unique: true })
-        await database
-          .collection('sessions')
-          .createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+        const database = client.db(process.env.MONGODB_DB?.trim() || dbFromUri || 'conspee_db')
+        await ensureIndexes(database)
         db = database
         lastError = null
         return db

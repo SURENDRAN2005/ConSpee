@@ -1,29 +1,50 @@
 import crypto from 'node:crypto'
+import argon2 from 'argon2'
 
 /**
- * Hash a plaintext password with a random 16-byte salt using scrypt.
+ * Hash a plaintext password using Argon2id (OWASP recommended low-memory profile).
  * @param {string} password
- * @returns {string}
+ * @returns {Promise<string>}
  */
-export function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString('hex')
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex')
-  return `${salt}:${derived}`
+export async function hashPassword(password) {
+  return argon2.hash(String(password), {
+    type: argon2.argon2id,
+    memoryCost: 19456,
+    timeCost: 2,
+    parallelism: 1,
+  })
 }
 
 /**
- * Verify a plaintext password against a stored `salt:hash` string.
+ * Verify a plaintext password against a stored Argon2id hash (or legacy scrypt salt:hash).
  * @param {string} password
  * @param {string} stored
- * @returns {boolean}
+ * @returns {Promise<boolean>}
  */
-export function verifyPassword(password, stored) {
-  if (typeof stored !== 'string' || !stored.includes(':')) return false
+export async function verifyPassword(password, stored) {
+  if (typeof stored !== 'string' || !stored) return false
+  if (stored.startsWith('$argon2')) {
+    try {
+      return await argon2.verify(stored, String(password))
+    } catch {
+      return false
+    }
+  }
+  if (!stored.includes(':')) return false
   const [salt, expectedHex] = stored.split(':')
   if (!salt || !expectedHex) return false
   const expected = Buffer.from(expectedHex, 'hex')
-  const actual = crypto.scryptSync(password, salt, expected.length)
+  const actual = crypto.scryptSync(String(password), salt, expected.length)
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
+}
+
+/**
+ * Return true if the stored password hash should be upgraded to Argon2id.
+ * @param {string} stored
+ * @returns {boolean}
+ */
+export function needsPasswordRehash(stored) {
+  return typeof stored !== 'string' || !stored.startsWith('$argon2id$')
 }
 
 /**
@@ -70,6 +91,7 @@ export function freshUserData() {
     check: null,
     age: null,
     note: '',
+    updatedAt: 0,
   }
 }
 
@@ -90,5 +112,6 @@ export function sanitizeUserData(raw) {
     check: raw.check && typeof raw.check === 'object' && !Array.isArray(raw.check) ? raw.check : null,
     age: typeof raw.age === 'number' ? raw.age : null,
     note: typeof raw.note === 'string' ? raw.note.slice(0, 1000) : '',
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
   }
 }

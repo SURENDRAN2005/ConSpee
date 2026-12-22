@@ -5,7 +5,7 @@ import { createAppServer } from '../server/index.mjs'
 
 function makeMockDb() {
   let seq = 1
-  const store = { users: [], sessions: [] }
+  const store = {}
   const matches = (doc, q) =>
     Object.entries(q).every(([k, v]) => {
       if (v && typeof v === 'object' && '$gt' in v) return doc[k] > v.$gt
@@ -13,23 +13,41 @@ function makeMockDb() {
     })
   return {
     collection(name) {
-      const list = store[name]
+      const list = (store[name] ??= [])
       return {
         async findOne(q) {
           return list.find((d) => matches(d, q)) || null
+        },
+        find(q) {
+          return {
+            sort() { return this },
+            skip() { return this },
+            limit() { return this },
+            async toArray() { return list.filter((d) => matches(d, q)) },
+          }
         },
         async insertOne(doc) {
           const copy = { _id: doc._id || `id-${seq++}`, ...doc }
           list.push(copy)
           return { insertedId: copy._id }
         },
-        async updateOne(q, update) {
-          const hit = list.find((d) => matches(d, q))
+        async updateOne(q, update, opts = {}) {
+          let hit = list.find((d) => matches(d, q))
+          if (!hit && opts.upsert) {
+            hit = { _id: `id-${seq++}`, ...q }
+            if (update.$setOnInsert) Object.assign(hit, update.$setOnInsert)
+            list.push(hit)
+          }
           if (hit && update.$set) Object.assign(hit, update.$set)
         },
         async deleteOne(q) {
           const idx = list.findIndex((d) => matches(d, q))
           if (idx >= 0) list.splice(idx, 1)
+        },
+        async deleteMany(q) {
+          for (let i = list.length - 1; i >= 0; i--) {
+            if (matches(list[i], q)) list.splice(i, 1)
+          }
         },
       }
     },

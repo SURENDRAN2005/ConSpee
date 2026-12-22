@@ -4,9 +4,16 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { closeDb, getDb, getDbStatus, loadEnvFile } from './db.mjs'
 import {
+  clearUserCollections,
+  deleteUserAccount,
+  listPracticeSessions,
+  syncUserCollections,
+} from './store.mjs'
+import {
   freshUserData,
   hashPassword,
   hashToken,
+  needsPasswordRehash,
   newSessionToken,
   normalizeEmail,
   sanitizeUserData,
@@ -144,7 +151,8 @@ async function createSession(db, userId) {
 function publicUser(user) {
   return {
     email: user.email,
-    name: user.name || '',
+    name: user.display_name || user.name || '',
+    account_status: user.account_status || 'active',
   }
 }
 
@@ -313,14 +321,17 @@ export function createAppServer(opts = {}) {
           const now = new Date()
           const userData = sanitizeUserData(body.data)
           const doc = {
+            display_name: name,
             email,
-            name,
-            passwordHash: hashPassword(password),
+            password_hash: await hashPassword(password),
+            account_status: 'active',
             data: userData,
-            createdAt: now,
-            updatedAt: now,
+            created_at: now,
+            updated_at: now,
+            last_login_at: now,
           }
           const result = await db.collection('users').insertOne(doc)
+          await syncUserCollections(db, result.insertedId, userData, { force: true })
           const token = await createSession(db, result.insertedId)
           return sendJson(
             res,
@@ -339,9 +350,17 @@ export function createAppServer(opts = {}) {
           }
 
           const user = await db.collection('users').findOne({ email })
-          if (!user || !verifyPassword(password, user.passwordHash)) {
+          const storedHash = user?.password_hash || user?.passwordHash
+          if (!user || user.account_status === 'deleted' || !(await verifyPassword(password, storedHash))) {
             return sendJson(res, 401, { error: 'Incorrect email or password.' })
           }
+
+          const now = new Date()
+          const loginSet = { last_login_at: now, updated_at: now }
+          if (needsPasswordRehash(storedHash)) {
+            loginSet.password_hash = await hashPassword(password)
+          }
+          await db.collection('users').updateOne({ _id: user._id }, { $set: loginSet })
 
           const token = await createSession(db, user._id)
           return sendJson(
@@ -350,6 +369,13 @@ export function createAppServer(opts = {}) {
             { user: publicUser(user), data: sanitizeUserData(user.data) },
             { 'Set-Cookie': sessionCookieHeader(token, Math.floor(SESSION_TTL_MS / 1000)) },
           )
+        }
+
+        if (pathname === '/api/auth/account' && req.method === 'DELETE') {
+          const auth = await getAuthenticatedSession(req, db)
+          if (!auth) return sendJson(res, 401, { error: 'Please sign in first.' })
+          await deleteUserAccount(db, auth.user._id)
+          return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookieHeader('', 0) })
         }
 
         if (pathname === '/api/auth/logout' && req.method === 'POST') {
@@ -369,22 +395,31 @@ export function createAppServer(opts = {}) {
           const auth = await getAuthenticatedSession(req, db)
           if (!auth) return sendJson(res, 401, { error: 'Please sign in to save to the cloud.' })
           const body = await readJsonBody(req)
-          const cleanData = sanitizeUserData(body.data)
-          const updatedAt = new Date()
-          await db
-            .collection('users')
-            .updateOne({ _id: auth.user._id }, { $set: { data: cleanData, updatedAt } })
-          return sendJson(res, 200, { ok: true, savedAt: updatedAt.toISOString() })
+          const result = await syncUserCollections(db, auth.user._id, body.data)
+          return sendJson(res, 200, result)
+        }
+
+        if (pathname === '/api/sync' && req.method === 'POST') {
+          const auth = await getAuthenticatedSession(req, db)
+          if (!auth) return sendJson(res, 401, { error: 'Please sign in to sync queued updates.' })
+          const body = await readJsonBody(req)
+          const result = await syncUserCollections(db, auth.user._id, body.data)
+          return sendJson(res, 200, result)
+        }
+
+        if (pathname === '/api/sessions' && req.method === 'GET') {
+          const auth = await getAuthenticatedSession(req, db)
+          if (!auth) return sendJson(res, 401, { error: 'Please sign in first.' })
+          const limit = url.searchParams.get('limit') || '20'
+          const skip = url.searchParams.get('skip') || '0'
+          const sessions = await listPracticeSessions(db, auth.user._id, { limit, skip })
+          return sendJson(res, 200, { sessions })
         }
 
         if (pathname === '/api/data' && req.method === 'DELETE') {
           const auth = await getAuthenticatedSession(req, db)
           if (!auth) return sendJson(res, 401, { error: 'Please sign in first.' })
-          const cleanData = freshUserData()
-          const updatedAt = new Date()
-          await db
-            .collection('users')
-            .updateOne({ _id: auth.user._id }, { $set: { data: cleanData, updatedAt } })
+          const cleanData = await clearUserCollections(db, auth.user._id)
           return sendJson(res, 200, { ok: true, data: cleanData })
         }
 

@@ -1,0 +1,7 @@
+*.wasm binary
+*.bin binary
+*.f16 binary
+*.woff2 binary
+*.webp binary
+frontend/dist/**/*.js text eol=lf
+frontend/dist/**/*.css text eol=lf

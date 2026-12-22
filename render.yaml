@@ -1,18 +1,22 @@
 services:
   - type: web
     name: conspee
-    runtime: python
+    runtime: node
     plan: free
     branch: main
-    buildCommand: pip install -r backend/requirements.txt
-    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /health
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
     envVars:
-      - key: APP_ENV
+      - key: NODE_ENV
         value: production
-      - key: MONGODB_DB_NAME
-        value: conspee_db
+      - key: HOST
+        value: 0.0.0.0
       - key: MONGODB_URI
         sync: false
-      - key: SESSION_SECRET
-        generateValue: true
+      - key: MONGODB_DB
+        value: ConSpee
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false

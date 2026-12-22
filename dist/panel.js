@@ -188,7 +188,7 @@ export class Panel {
       y += 42
     }
     y += 16
-    const all = v.options,
+    const all = v.xrOptions || v.options,
       limit = y > 454 ? 4 : 6
     if (this.start >= all.length) this.start = 0
     const pages = all.length > limit

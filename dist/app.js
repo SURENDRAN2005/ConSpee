@@ -94,6 +94,10 @@ let mode = 'speech',
   authError = '',
   authBusy = false,
   googleEnabled = false,
+  authDraft = { email: '', password: '', name: '' },
+  xrField = 'email',
+  xrShift = false,
+  xrSym = false,
   syncTimer = null,
   syncNote = ''
 const date = (t) =>
@@ -252,12 +256,8 @@ async function hydrateAuth() {
     if (pending > 0) syncNote = `Offline · ${pending} update${pending === 1 ? '' : 's'} queued`
   }
 }
-async function submitAuth(form) {
+async function submitAuthValues(email, password, name = '') {
   if (authBusy) return
-  const fd = new FormData(form)
-  const email = String(fd.get('email') || '').trim()
-  const password = String(fd.get('password') || '')
-  const name = String(fd.get('name') || '').trim()
   authError = ''
   authBusy = true
   render()
@@ -272,9 +272,11 @@ async function submitAuth(form) {
     try {
       localStorage.setItem(key, JSON.stringify(d))
     } catch {}
+    await idbSaveState(d)
     if (!isReg && hadLocal) syncCloud(true)
     syncNote = 'Synced to MongoDB Atlas'
     authBusy = false
+    authDraft = { email: '', password: '', name: '' }
     home()
     notify('Signed in as ' + (user.name || user.email) + '.')
   } catch (err) {
@@ -282,6 +284,13 @@ async function submitAuth(form) {
     authError = err.message
     render()
   }
+}
+async function submitAuth(form) {
+  const fd = new FormData(form)
+  const email = String(fd.get('email') || '').trim()
+  const password = String(fd.get('password') || '')
+  const name = String(fd.get('name') || '').trim()
+  return submitAuthValues(email, password, name)
 }
 async function signOut() {
   try {
@@ -1702,6 +1711,8 @@ function screen() {
       return installScreen()
     case 'auth':
       return authScreen()
+    case 'xrKey':
+      return xrKeyScreen()
     case 'report':
       return reportScreen()
     case 'personalization':
@@ -1888,25 +1899,107 @@ function authScreen() {
     <div class="authOr"><span>or</span></div>
     <form id="authForm" class="authForm">
       ${tabs}
-      ${isReg ? '<label class="field"><span>Name (optional)</span><input name="name" type="text" autocomplete="name" maxlength="60" placeholder="Your name" /></label>' : ''}
-      <label class="field"><span>Email</span><input name="email" type="email" required autocomplete="email" placeholder="you@example.com" /></label>
-      <label class="field"><span>Password</span><input name="password" type="password" required minlength="8" autocomplete="${isReg ? 'new-password' : 'current-password'}" placeholder="At least 8 characters" /></label>
+      ${isReg ? `<label class="field"><span>Name (optional)</span><input name="name" type="text" autocomplete="name" maxlength="60" value="${esc(authDraft.name)}" placeholder="Your name" /></label>` : ''}
+      <label class="field"><span>Email</span><input name="email" type="email" required autocomplete="email" value="${esc(authDraft.email)}" placeholder="you@example.com" /></label>
+      <label class="field"><span>Password</span><input name="password" type="password" required minlength="8" autocomplete="${isReg ? 'new-password' : 'current-password'}" value="${esc(authDraft.password)}" placeholder="At least 8 characters" /></label>
       ${authError ? `<p class="authError" role="alert">${esc(authError)}</p>` : ''}
       <button type="submit" class="primary" ${authBusy ? 'disabled' : ''}>${ico(isReg ? 'UserRound' : 'Lock')}<span>${authBusy ? 'Please wait…' : isReg ? 'Create account' : 'Sign in'}</span></button>
     </form>
   </div>`
+  const maskedPw = authDraft.password ? '•'.repeat(authDraft.password.length) : 'Tap to enter'
+  const xrSummary = [
+    authError ? 'Error: ' + authError : '',
+    'Email: ' + (authDraft.email || 'Not set'),
+    'Password: ' + maskedPw,
+    isReg ? 'Name: ' + (authDraft.name || 'Optional') : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return {
     title: isReg ? 'Create an account' : 'Sign in to ConSpee',
     over: 'Optional cloud sync',
     desc: 'Save your preferences, check-ins and practice summaries to MongoDB Atlas, or continue as a guest.',
-    xrText: 'Exit VR to sign in with email or Google, or continue as a guest.',
+    xrText: xrSummary,
     html: form,
     back: home,
-    options: [
-      ...(world?.active()
-        ? [next('Exit VR to sign in', () => navigator.xr && world?.active() && go('home'), 'Glasses')]
+    options: [button('Continue as guest', 'ArrowLeft', home)],
+    xrOptions: [
+      button('Email: ' + (authDraft.email || 'Enter'), 'UserRound', () => {
+        xrField = 'email'
+        go('xrKey')
+      }),
+      button('Password: ' + maskedPw, 'Lock', () => {
+        xrField = 'password'
+        go('xrKey')
+      }),
+      ...(isReg
+        ? [
+            button('Name: ' + (authDraft.name || 'Optional'), 'User', () => {
+              xrField = 'name'
+              go('xrKey')
+            }),
+          ]
         : []),
+      next(authBusy ? 'Please wait…' : isReg ? 'Create account' : 'Sign in', () => {
+        submitAuthValues(authDraft.email.trim(), authDraft.password, authDraft.name.trim())
+      }, 'Check'),
+      button(isReg ? 'Switch to Sign in' : 'Switch to Create account', 'RefreshCw', () => {
+        authMode = isReg ? 'login' : 'register'
+        authError = ''
+        render(true)
+      }),
+      button('Continue with Google', 'UserRound', () => {
+        if (!googleEnabled) {
+          notify('Google sign-in is not configured on this server yet.')
+          return
+        }
+        if (world?.active()) {
+          notify('Google sign-in opens in your browser outside VR.')
+        }
+        location.href = '/api/auth/google'
+      }),
       button('Continue as guest', 'ArrowLeft', home),
+    ],
+  }
+}
+
+function xrKeyScreen() {
+  const val = authDraft[xrField] || ''
+  const shown = xrField === 'password' ? '•'.repeat(val.length) : val
+  const letters = 'abcdefghijklmnopqrstuvwxyz'.split('')
+  const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
+  const symbols = '0123456789@._-+!#$%&*?'.split('')
+  const keys = xrSym ? symbols : xrShift ? upper : letters
+  const add = (ch) => {
+    authDraft[xrField] = (authDraft[xrField] || '') + ch
+    render(false)
+  }
+  return {
+    title: shown || 'Type ' + xrField,
+    over: 'VR Keyboard · ' + xrField,
+    desc: 'Select characters with the trigger, then choose Done.',
+    back: to('auth'),
+    options: [
+      ...keys.map((ch) => button(ch, null, () => add(ch))),
+      ...(xrField === 'name' ? [button('Space', null, () => add(' '))] : []),
+      button(xrSym ? 'ABC' : '123 / @', null, () => {
+        xrSym = !xrSym
+        render(false)
+      }),
+      button(xrShift ? 'Lowercase' : 'Shift', null, () => {
+        xrSym = false
+        xrShift = !xrShift
+        render(false)
+      }),
+      button('Backspace', 'ChevronLeft', () => {
+        authDraft[xrField] = val.slice(0, -1)
+        render(false)
+      }),
+      button('Clear', 'Trash2', () => {
+        authDraft[xrField] = ''
+        render(false)
+      }),
+      next('Done', to('auth'), 'Check'),
     ],
   }
 }

@@ -24,9 +24,9 @@ for (const r of rooms) {
     if (/^Listener\d\d$/.test(n.name)) people.push(n.userData.order)
   })
   assert.equal(new Set(people).size, r.max)
-  assert.equal(r.prompts.flat().length, 18)
+  assert.equal(r.prompts.flat().length, 45)
 }
-console.log('6 environments, 49 listeners, 108 prompts and adaptive rules OK')
+console.log('6 environments, 49 listeners, 270 prompts and adaptive rules OK')
 for (const sr of [16000, 44100, 48000]) {
   const t = new Take()
   t.push(new Float32Array(sr * 4).fill(0.04), sr)

@@ -117,7 +117,7 @@ try {
   await click('Comfortable')
   await click('Confident')
   await click('Keep this pace')
-  await click('My progress')
+  await click('View Progress')
   assert.match(await main.innerText(), /1 saved session/)
   await click('Progress report & clinician review')
   await main.locator('#note').fill('Steady progress in interview practice.')

@@ -2,6 +2,11 @@ import paths from './symbols.js'
 import { activityPhotos } from './photos.js'
 import { topicOf } from './questions.js'
 import { reportHtml, sessionCsv } from './report.js'
+import {
+  generateRecommendation,
+  recommendationReportHtml,
+  recommendationXrText,
+} from './recommendations.js'
 import { Take, warm, dispose, play, silence, unlockAudio, setVolume, getVolume, getAudioDiagnostics, recordAudioState, speakAudioUrl } from './audio.js'
 import {
   clearAllIdb,
@@ -1292,57 +1297,86 @@ function saveSession(preference) {
   })
   state.decision = decision
   const stats = result ? { ...result, timeline: undefined } : null
-  d.log.unshift({
+  const entry = {
     client_id: newClientId('turn'),
     at: Date.now(), room: currentRoom, level: current, prompt, topic, ...details,
     comfort: state.comfort, confidence: state.confidence, next: decision.next,
     action: decision.action, memory: decision.userState, stats, stress: d.check?.stress ?? null,
-  })
+  }
+  d.log.unshift(entry)
   d.log = d.log.slice(0, 200)
   delete d.userState
+  state.preview = mode === 'room' && !decision.paused ? question(d, room.i, decision.next) : null
+  const rec = generateRecommendation({
+    entry,
+    profile: d,
+    history: d.log,
+    rankedRooms: rankRooms(d),
+    adaptResult: decision,
+    previewQuestion: state.preview,
+  })
+  entry.recommendation = rec
+  state.recommendation = rec
+  d.recommendations = Array.isArray(d.recommendations) ? d.recommendations : []
+  d.recommendations.unshift(rec)
+  d.recommendations = d.recommendations.slice(0, 50)
   save()
   pcm = result = null
   turn = 0
-  state.preview = mode === 'room' && !decision.paused ? question(d, room.i, decision.next) : null
   go('saved')
 }
 function saved() {
-  const { next: lv, stats } = d.log[0]
+  const entry = d.log[0]
+  const { stats } = entry
   const dec = state.decision
-  const top = rankRooms(d)[0]
-  const tip = guidance(stats, d.focus)
-  const recText =
-    dec.action +
-    '. ' +
-    dec.reason +
-    ' ' +
-    tip +
-    (mode === 'room'
-      ? ''
-      : ' Recommended next scenario: ' + rooms[top.i].name + ' (' + top.pct + '% match).')
+  const rec =
+    state.recommendation ||
+    entry.recommendation ||
+    generateRecommendation({
+      entry,
+      profile: d,
+      history: d.log,
+      rankedRooms: rankRooms(d),
+      adaptResult: dec,
+      previewQuestion: state.preview,
+    })
+  const nextIdx = rec.next_scenario.index
+  const nextLv = rec.next_scenario.difficulty_index
+  const startRecommended = () => {
+    choose(nextIdx, nextLv)
+    people = Math.min(people || 1, [1, Math.ceil(room.max / 2), room.max][level])
+    begin(rec.next_scenario.question ? { text: rec.next_scenario.question, source: 'Recommended' } : null)
+  }
   return {
-    title: persist ? 'Practice saved' : 'Practice complete',
-    desc: recText,
+    title: persist ? 'Personalized Improvement Report' : 'Practice complete',
+    desc: dec.action + '. ' + dec.reason,
+    xrText: recommendationXrText(rec),
     over: 'Your progress',
     artwork: 3,
-    speech: recText + (state.preview ? ' Next question: ' + state.preview.text : ''),
+    speech: rec.speech_summary,
     html:
-      (state.preview
-        ? `<div class="reportCard followup"><small>Next question · ${levels[lv]}</small>
-      <strong>${esc(state.preview.text)}</strong></div>`
-        : '') + (stats ? '<p class="tip">Your recording has been discarded.</p>' : ''),
+      recommendationReportHtml(rec, esc) +
+      (stats ? '<p class="tip">Your recording has been discarded.</p>' : ''),
     options: [
-      ...(dec.paused ? [next('Take a break', home, 'Pause')] :
-        mode === 'room' ? [
-          next('Next · ' + levels[lv], () => {
-            level = lv
-            people = Math.min(people, [1, Math.ceil(room.max / 2), room.max][level])
-            begin(state.preview)
-          }, 'Play'),
-          button('Choose a level', 'SlidersHorizontal', to('level')),
-        ] : [next('Try a practice room', to('rooms'), 'Glasses')]),
-      button('My progress', 'ChartNoAxesColumn', to('progress')),
-      ...(!dec.paused ? [button('Take a break', 'Pause', home)] : []),
+      ...(rec.next_scenario.paused
+        ? [next('Take a break', home, 'Pause')]
+        : [next('Start Recommended Practice', startRecommended, 'Play')]),
+      button('Hear Recommendation', 'Volume2', () => {
+        unlockAudio().catch(() => {})
+        read(rec.speech_summary, $('.listen'), false)
+      }),
+      button('Save Recommendation', 'Check', () => {
+        d.recommendations = Array.isArray(d.recommendations) ? d.recommendations : []
+        if (!d.recommendations.some((x) => x.recommendation_id === rec.recommendation_id)) {
+          d.recommendations.unshift(rec)
+          d.recommendations = d.recommendations.slice(0, 50)
+        }
+        save()
+        notify(user ? 'Recommendation saved to your account.' : 'Recommendation saved on this device.')
+      }),
+      button('View Progress', 'ChartNoAxesColumn', to('progress')),
+      button('Try Another Scenario', 'Glasses', to('rooms')),
+      button('Back to Dashboard', 'Home', home),
     ],
   }
 }

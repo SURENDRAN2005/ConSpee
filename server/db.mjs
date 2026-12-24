@@ -35,6 +35,7 @@ export const COLLECTIONS = [
   'conversation_sessions',
   'user_progress',
   'user_preferences',
+  'personalized_recommendations',
 ]
 
 export async function ensureIndexes(database) {
@@ -61,6 +62,10 @@ export async function ensureIndexes(database) {
     database
       .collection('conversation_sessions')
       .createIndex({ user_id: 1, client_id: 1 }, { unique: true, sparse: true }),
+    database.collection('personalized_recommendations').createIndex({ user_id: 1, created_at: -1 }),
+    database
+      .collection('personalized_recommendations')
+      .createIndex({ user_id: 1, recommendation_id: 1 }, { unique: true, sparse: true }),
   ])
 }
 

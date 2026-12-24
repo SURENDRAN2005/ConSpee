@@ -1395,3 +1395,75 @@ h1 {
 @media print {
   body:not(.printReview) .progressReport { display: none; }
 }
+.recReport {
+  display: grid;
+  gap: 14px;
+  margin: 14px 0 8px;
+}
+.recSection {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.94), rgba(233, 232, 248, 0.92));
+  border: 1px solid rgba(141, 185, 240, 0.35);
+  border-radius: 20px;
+  padding: 16px 18px;
+  box-shadow: 0 10px 28px rgba(74, 92, 160, 0.09);
+  text-align: left;
+}
+.recSection h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  color: #1f2850;
+}
+.recSection p,
+.recSection ul,
+.recSection ol {
+  margin: 6px 0;
+  font-size: 0.94rem;
+  line-height: 1.48;
+  color: #2f385f;
+}
+.recSection ul,
+.recSection ol {
+  padding-left: 18px;
+}
+.recStrengths {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.96), rgba(141, 185, 240, 0.22));
+}
+.recNext {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.96), rgba(245, 182, 158, 0.28));
+}
+.recGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+.recCard {
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(141, 185, 240, 0.42);
+  border-radius: 16px;
+  padding: 14px;
+  box-shadow: 0 6px 18px rgba(74, 92, 160, 0.07);
+}
+.recCard h4 {
+  margin: 6px 0 8px;
+  font-size: 0.98rem;
+  color: #1f2850;
+}
+.recCard small {
+  display: block;
+  margin-top: 8px;
+  color: #5b668f;
+  font-size: 0.8rem;
+}
+.recBadge {
+  display: inline-block;
+  background: #e9e8f8;
+  color: #364587;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+

@@ -91,6 +91,7 @@ export function freshUserData() {
     check: null,
     age: null,
     note: '',
+    recommendations: [],
     updatedAt: 0,
   }
 }
@@ -112,6 +113,7 @@ export function sanitizeUserData(raw) {
     check: raw.check && typeof raw.check === 'object' && !Array.isArray(raw.check) ? raw.check : null,
     age: typeof raw.age === 'number' ? raw.age : null,
     note: typeof raw.note === 'string' ? raw.note.slice(0, 1000) : '',
+    recommendations: Array.isArray(raw.recommendations) ? raw.recommendations.slice(0, 50) : [],
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
   }
 }

@@ -223,6 +223,30 @@ export async function syncUserCollections(db, userId, rawData, opts = {}) {
         { upsert: true },
       )
     }
+
+    if (entry.recommendation?.recommendation_id) {
+      const rec = entry.recommendation
+      await db.collection('personalized_recommendations').updateOne(
+        { user_id: userId, recommendation_id: String(rec.recommendation_id) },
+        {
+          $setOnInsert: {
+            user_id: userId,
+            recommendation_id: String(rec.recommendation_id),
+            practice_session_id: String(rec.session_id || clientId),
+            speech_model_version: String(rec.speech_model_version || 'ansit.m1.f16'),
+            recommendation_engine_version: String(rec.engine_version || 'conspee.rec.v1'),
+            analysis_status: String(rec.analysis_status || 'self_report_only'),
+            observed_speech_patterns: Array.isArray(rec.speech_observations) ? rec.speech_observations : [],
+            prioritized_practice_areas: Array.isArray(rec.improvement_areas) ? rec.improvement_areas : [],
+            recommended_scenario: rec.next_scenario?.name || null,
+            recommended_difficulty: rec.next_scenario?.difficulty || null,
+            user_feedback: rec.user_feedback || null,
+            created_at: rec.created_at ? new Date(rec.created_at) : completedAt,
+          },
+        },
+        { upsert: true },
+      )
+    }
   }
 
   // 7. user_progress (calculated from actual sessions)

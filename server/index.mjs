@@ -25,6 +25,63 @@ const OAUTH_STATE_COOKIE = 'conspee_oauth_state'
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const MAX_BODY_BYTES = 1024 * 1024
 
+const TTS_CACHE = new Map()
+const TTS_MAX_CACHE = 64
+
+function splitTtsText(text, maxLen = 180) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 600)
+  if (!clean) return []
+  if (clean.length <= maxLen) return [clean]
+  const chunks = []
+  let rest = clean
+  while (rest.length > 0) {
+    if (rest.length <= maxLen) {
+      chunks.push(rest)
+      break
+    }
+    let cut = rest.lastIndexOf('. ', maxLen)
+    if (cut < maxLen * 0.4) cut = rest.lastIndexOf('? ', maxLen)
+    if (cut < maxLen * 0.4) cut = rest.lastIndexOf(', ', maxLen)
+    if (cut < maxLen * 0.4) cut = rest.lastIndexOf(' ', maxLen)
+    if (cut <= 0) cut = maxLen
+    else cut += 1
+    chunks.push(rest.slice(0, cut).trim())
+    rest = rest.slice(cut).trim()
+  }
+  return chunks.filter(Boolean).slice(0, 4)
+}
+
+async function fetchTtsMp3(text, lang = 'en') {
+  const safeLang = /^[a-z]{2}(-[A-Za-z]{2})?$/.test(lang) ? lang : 'en'
+  const chunks = splitTtsText(text)
+  if (!chunks.length) return null
+  const key = `${safeLang}:${chunks.join(' ')}`
+  const cached = TTS_CACHE.get(key)
+  if (cached) return cached
+  const parts = []
+  for (const chunk of chunks) {
+    const ttsUrl =
+      'https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob' +
+      `&tl=${encodeURIComponent(safeLang)}&q=${encodeURIComponent(chunk)}`
+    const resp = await fetch(ttsUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      },
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!resp.ok) throw new Error(`TTS upstream HTTP ${resp.status}`)
+    parts.push(Buffer.from(await resp.arrayBuffer()))
+  }
+  const combined = Buffer.concat(parts)
+  if (TTS_CACHE.size >= TTS_MAX_CACHE) {
+    const oldest = TTS_CACHE.keys().next().value
+    if (oldest !== undefined) TTS_CACHE.delete(oldest)
+  }
+  TTS_CACHE.set(key, combined)
+  return combined
+}
+
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -178,6 +235,27 @@ export function createAppServer(opts = {}) {
 
     if (pathname.startsWith('/api/')) {
       try {
+        if (pathname === '/api/tts' && req.method === 'GET') {
+          const text = url.searchParams.get('text') || ''
+          const lang = url.searchParams.get('lang') || 'en'
+          if (!text.trim()) {
+            return sendJson(res, 400, { error: 'Missing text parameter.' })
+          }
+          try {
+            const mp3 = await fetchTtsMp3(text, lang)
+            if (!mp3?.length) return sendJson(res, 400, { error: 'No text to synthesize.' })
+            res.writeHead(200, {
+              'Content-Type': 'audio/mpeg',
+              'Content-Length': mp3.length,
+              'Cache-Control': 'public, max-age=86400',
+            })
+            res.end(mp3)
+            return
+          } catch (err) {
+            return sendJson(res, 502, { error: err?.message || 'Speech synthesis unavailable.' })
+          }
+        }
+
         if (pathname === '/api/health' && req.method === 'GET') {
           await resolveDb()
           const { configured, connected } = dbStatus()

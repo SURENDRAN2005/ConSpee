@@ -86,7 +86,6 @@ assert.equal(action, 0)
 p.boxes.at(-1).fn()
 assert.equal(p.start, 6)
 assert.equal(p.surface.material.side, T.DoubleSide)
-let debugCalled = false
 p.update(
   {
     title: 'XR Test',
@@ -99,12 +98,8 @@ p.update(
   false,
   false,
   false,
-  () => (debugCalled = true),
 )
-const debugBox = p.boxes.find((v) => v.label === 'Debug')
-assert.ok(debugBox, 'Debug button should exist when onDebug is provided')
-debugBox.fn()
-assert.equal(debugCalled, true)
+assert.equal(p.boxes.some((v) => v.label === 'Debug'), false, 'Debug button should be removed')
 const ctrl = new T.Group()
 ctrl.position.set(0, 0, 0)
 ctrl.lookAt(p.surface.getWorldPosition(new T.Vector3()))
@@ -119,7 +114,7 @@ recordAudioState({ started: true, completed: false, duration: 1.5, error: '' })
 const diag = getAudioDiagnostics()
 assert.equal(diag.playbackStarted, true)
 assert.equal(diag.volume, 0.75)
-console.log('Spatial controls, pointController, debug hook and audio diagnostics OK')
+console.log('Spatial controls, pointController and audio diagnostics OK')
 const manifest = JSON.parse(read('dist/manifest.webmanifest'))
 for (const icon of manifest.icons) {
   const x = read('dist/' + icon.src)

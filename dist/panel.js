@@ -113,9 +113,9 @@ export class Panel {
       this.draw()
     }, 3600)
   }
-  update(v, tap, say, home, rec, busy, inRoom, onDebug = this.onDebug) {
+  update(v, tap, say, home, rec, busy, inRoom) {
     if (this.v?.title !== v.title) this.start = 0
-    Object.assign(this, { v, tap, say, home, rec, busy, inRoom, onDebug })
+    Object.assign(this, { v, tap, say, home, rec, busy, inRoom })
     if (!rec) this.timeText = ''
     this.surface.scale.setScalar(inRoom ? 0.72 : 1)
     this.surface.position.set(inRoom ? -0.92 : 0, inRoom ? -0.18 : -0.055, inRoom ? -1.08 : -1.43)
@@ -219,7 +219,6 @@ export class Panel {
       610,
     )
     if (!this.rec && !this.busy) {
-      if (this.onDebug) this.button(892, 30, 140, 88, 'Debug', this.onDebug)
       this.button(1047, 30, 155, 88, 'Listen', this.say)
     }
     this.button(1216, 30, 186, 88, 'Exit VR', this.onExit)

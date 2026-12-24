@@ -484,8 +484,7 @@ export function init(notify) {
     enter,
     room,
     active: () => xr.isPresenting,
-    show: (v, tap, say, home, rec, busy, onDebug) => {
-      panel.onDebug = onDebug
+    show: (v, tap, say, home, rec, busy) => {
       panel.update(v, tap, say, home, rec, busy, !!desired)
     },
     setSpeaking: (flag) => {

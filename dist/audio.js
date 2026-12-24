@@ -215,40 +215,65 @@ export function recordAudioState(patch = {}) {
   if ('error' in patch) lastAudioError = String(patch.error || '')
 }
 
-export async function playTestTone() {
+let ttsAbort = null
+
+export async function speakAudioUrl(url, { onStart, onEnd, onError, isStale } = {}) {
+  silence()
   const ok = await unlockAudio()
   const ctx = getAudioContext()
-  if (!ok || !ctx || !sharedGain) return false
+  if (!ctx || !sharedGain) {
+    const msg = 'Audio playback unavailable in this browser.'
+    lastAudioError = msg
+    onError?.(msg)
+    return false
+  }
+  if (!ok && ctx.state === 'suspended') {
+    const msg = 'Audio is muted. Tap the screen or Enable Audio to allow sound.'
+    lastAudioError = msg
+  }
+  const ctrl = new AbortController()
+  ttsAbort = ctrl
   try {
-    const now = ctx.currentTime
-    const osc = ctx.createOscillator()
-    const env = ctx.createGain()
-    osc.type = 'sine'
-    osc.frequency.setValueAtTime(440, now)
-    osc.frequency.exponentialRampToValueAtTime(660, now + 0.18)
-    env.gain.setValueAtTime(0.001, now)
-    env.gain.exponentialRampToValueAtTime(0.22, now + 0.03)
-    env.gain.exponentialRampToValueAtTime(0.001, now + 0.28)
-    osc.connect(env)
-    env.connect(sharedGain)
+    const res = await fetch(url, { signal: ctrl.signal })
+    if (!res.ok) throw new Error(`TTS HTTP ${res.status}`)
+    const buf = await res.arrayBuffer()
+    if (isStale?.() || ctrl.signal.aborted) return false
+    const decoded = await ctx.decodeAudioData(buf)
+    if (isStale?.() || ctrl.signal.aborted) return false
+    if (ctx.state === 'suspended') await ctx.resume().catch(() => {})
+    player = ctx.createBufferSource()
+    player.buffer = decoded
+    player.connect(sharedGain)
+    lastBufferDuration = +decoded.duration.toFixed(2)
     playbackStarted = true
     playbackCompleted = false
-    lastBufferDuration = 0.28
-    osc.onended = () => {
+    lastAudioError = ''
+    player.onended = () => {
+      silence()
       playbackCompleted = true
-      osc.disconnect()
-      env.disconnect()
+      onEnd?.()
     }
-    osc.start(now)
-    osc.stop(now + 0.3)
+    onStart?.()
+    player.start()
     return true
   } catch (err) {
-    lastAudioError = err?.message || 'Test tone failed.'
+    if (err?.name === 'AbortError' || isStale?.()) return false
+    const msg = err?.message || 'Speech audio failed.'
+    lastAudioError = msg
+    onError?.(msg)
     return false
+  } finally {
+    if (ttsAbort === ctrl) ttsAbort = null
   }
 }
 
 export function silence() {
+  if (ttsAbort) {
+    try {
+      ttsAbort.abort()
+    } catch {}
+    ttsAbort = null
+  }
   if (player) {
     player.onended = null
     try {

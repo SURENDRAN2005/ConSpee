@@ -2,7 +2,7 @@ import paths from './symbols.js'
 import { activityPhotos } from './photos.js'
 import { topicOf } from './questions.js'
 import { reportHtml, sessionCsv } from './report.js'
-import { Take, warm, dispose, play, silence, unlockAudio, setVolume, getVolume, getAudioDiagnostics, recordAudioState, playTestTone } from './audio.js'
+import { Take, warm, dispose, play, silence, unlockAudio, setVolume, getVolume, getAudioDiagnostics, recordAudioState, speakAudioUrl } from './audio.js'
 import {
   clearAllIdb,
   clearPendingSync,
@@ -324,15 +324,44 @@ function quiet() {
 }
 function read(text, el, automatic = false) {
   if (recording || busy) return
+  const clean = String(text || '').trim()
+  if (!clean) return
   const was = voice
   quiet()
-  if (was && !automatic && was.text === text) return
+  if (was && !automatic && was.text === clean) return
   unlockAudio().catch(() => {})
+  const id = readId
+  const playServerTts = () => {
+    const url = '/api/tts?lang=en&text=' + encodeURIComponent(clean)
+    el?.classList.add('speaking')
+    world?.setSpeaking?.(true)
+    recordAudioState({ started: true, completed: false, error: '' })
+    voice = { text: clean, server: true }
+    speakAudioUrl(url, {
+      isStale: () => readId !== id,
+      onStart: () => {
+        if (readId !== id) return
+        el?.classList.add('speaking')
+        world?.setSpeaking?.(true)
+      },
+      onEnd: () => {
+        if (readId !== id) return
+        voice = null
+        el?.classList.remove('speaking')
+        world?.setSpeaking?.(false)
+      },
+      onError: (errMsg) => {
+        if (readId !== id) return
+        voice = null
+        el?.classList.remove('speaking')
+        world?.setSpeaking?.(false)
+        console.error('[ConSpee Audio]', errMsg)
+        if (!automatic) notify('Could not play question audio. Check your internet connection and headset volume.')
+      },
+    })
+  }
   if (!window.speechSynthesis) {
-    const msg = 'Read aloud is unavailable in this browser.'
-    console.warn('[ConSpee Audio]', msg)
-    recordAudioState({ started: false, error: msg })
-    if (!automatic) notify(msg + ' Try a browser with speech synthesis.')
+    playServerTts()
     return
   }
   const list = speechSynthesis.getVoices() || [],
@@ -342,8 +371,11 @@ function read(text, el, automatic = false) {
       list.find((x) => /^en/i.test(x.lang)) ||
       list.find((x) => x.default) ||
       list[0]
-  const u = new SpeechSynthesisUtterance(text),
-    id = readId
+  if (!selected && list.length === 0 && world?.active()) {
+    playServerTts()
+    return
+  }
+  const u = new SpeechSynthesisUtterance(clean)
   u.lang = selected?.lang || 'en-US'
   if (selected) u.voice = selected
   u.rate = 0.88
@@ -370,20 +402,13 @@ function read(text, el, automatic = false) {
     el?.classList.remove('speaking')
     world?.setSpeaking?.(false)
     if (e.error && e.error !== 'interrupted' && e.error !== 'canceled') {
-      const errMsg = `Speech synthesis error: ${e.error}`
-      console.error('[ConSpee Audio]', errMsg, e)
-      recordAudioState({ completed: false, error: errMsg })
-      if (!automatic) notify('No voice was available. Tap Enable Audio or check headset volume.')
+      playServerTts()
     }
   }
   try {
     speechSynthesis.speak(u)
-  } catch (err) {
-    const errMsg = err?.message || 'speechSynthesis.speak failed'
-    console.error('[ConSpee Audio]', errMsg, err)
-    world?.setSpeaking?.(false)
-    recordAudioState({ started: false, completed: false, error: errMsg })
-    if (!automatic) notify('Could not start speech playback. Tap Enable Audio and retry.')
+  } catch {
+    playServerTts()
   }
 }
 function say(automatic = false) {
@@ -557,7 +582,7 @@ function render(focus = false) {
   }
   if (world) {
     world.room(['session', 'solo'].includes(page) ? room : null, people)
-    world.show(view, tap, say, home, recording, busy, () => go('xrDebug'))
+    world.show(view, tap, say, home, recording, busy)
   }
   if (focus && !busy && !recording && !['vr'].includes(page)) {
     if (d.auto) {
@@ -1786,8 +1811,6 @@ function screen() {
       return authScreen()
     case 'xrKey':
       return xrKeyScreen()
-    case 'xrDebug':
-      return xrDebugScreen()
     case 'report':
       return reportScreen()
     case 'personalization':
@@ -2075,51 +2098,6 @@ function xrKeyScreen() {
         render(false)
       }),
       next('Done', to('auth'), 'Check'),
-    ],
-  }
-}
-
-function xrDebugScreen() {
-  const xd = world?.diagnostics?.() || {}
-  const ad = getAudioDiagnostics()
-  const ttsVoices = window.speechSynthesis ? speechSynthesis.getVoices().length : 0
-  const lines = [
-    `WebXR: active=${!!xd.xrActive} inputs=${xd.inputSources ?? 0} L=${!!xd.leftConnected} R=${!!xd.rightConnected} triggers=${xd.triggerCount ?? 0}`,
-    `Ray: dir=${xd.lastRayDir || 'none'} hit=${xd.intersectedObject || 'none'} target=${xd.targetLabel || 'none'} dist=${xd.distance ?? '-'} last=${xd.lastSelected || 'none'}`,
-    `Audio: ctx=${ad.contextState} voices=${ttsVoices} q=${prompt ? 'yes' : 'no'} started=${ad.playbackStarted} done=${ad.playbackCompleted} vol=${Math.round(ad.volume * 100)}%`,
-    `Perf: fps=${xd.fps ?? 0} frame=${xd.frameTimeMs ?? 0}ms scene=${xd.activeScene || page} err=${ad.lastError || xd.lastError || 'none'}`,
-  ]
-  return {
-    title: 'XR Diagnostics',
-    over: 'Meta Quest Debug Panel',
-    desc: lines.join(' | '),
-    html: `<div class="reportCard"><pre style="white-space:pre-wrap;font-size:13px;line-height:1.5">${esc(lines.join('\n'))}</pre></div>`,
-    back: home,
-    options: [
-      button('Enable Audio', 'Volume2', async () => {
-        const st = await unlockAudio()
-        notify('AudioContext: ' + st)
-        render(false)
-      }),
-      button('Play Test Tone', 'Play', async () => {
-        const ok = await playTestTone()
-        notify(ok ? 'Played 440Hz test tone' : 'Test tone failed: ' + (getAudioDiagnostics().lastError || 'blocked'))
-        render(false)
-      }),
-      button('Test TTS', 'Volume2', () => {
-        read('ConSpee audio check. Can you hear this question clearly?', $('.listen'), false)
-        render(false)
-      }),
-      button('Vol −', 'Minus', () => {
-        setVolume(getVolume() - 0.15)
-        render(false)
-      }),
-      button('Vol +', 'Plus', () => {
-        setVolume(getVolume() + 0.15)
-        render(false)
-      }),
-      button('Refresh', 'RefreshCw', () => render(false)),
-      button('Back', 'ArrowLeft', home),
     ],
   }
 }

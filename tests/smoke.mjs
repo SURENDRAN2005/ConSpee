@@ -3,7 +3,7 @@ import { readFileSync as read } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { GLTFLoader } from '../dist/vendor/loaders/GLTFLoader.js'
 import { rooms, adapt, recommend } from '../dist/coach.js'
-import { analyse, Take } from '../dist/audio.js'
+import { analyse, Take, setVolume, getVolume, getAudioDiagnostics, recordAudioState } from '../dist/audio.js'
 import { Panel } from '../dist/panel.js'
 import * as T from '../dist/vendor/three.module.min.js'
 import { compute } from '../dist/checkin.js'
@@ -85,7 +85,41 @@ hit.id()
 assert.equal(action, 0)
 p.boxes.at(-1).fn()
 assert.equal(p.start, 6)
-console.log('Spatial controls and panel paging OK')
+assert.equal(p.surface.material.side, T.DoubleSide)
+let debugCalled = false
+p.update(
+  {
+    title: 'XR Test',
+    desc: 'Controller & audio check',
+    options: [{ label: 'DisabledBtn', disabled: true, run: () => {} }],
+  },
+  (a) => a.run(),
+  () => {},
+  () => {},
+  false,
+  false,
+  false,
+  () => (debugCalled = true),
+)
+const debugBox = p.boxes.find((v) => v.label === 'Debug')
+assert.ok(debugBox, 'Debug button should exist when onDebug is provided')
+debugBox.fn()
+assert.equal(debugCalled, true)
+const ctrl = new T.Group()
+ctrl.position.set(0, 0, 0)
+ctrl.lookAt(p.surface.getWorldPosition(new T.Vector3()))
+ctrl.rotateY(Math.PI)
+ctrl.updateMatrixWorld(true)
+const ctrlHit = p.pointController(ctrl)
+assert.ok(ctrlHit && ctrlHit.point, 'pointController should hit panel surface')
+p.highlight([ctrlHit.box?.id], [ctrlHit.box?.id])
+setVolume(0.75)
+assert.equal(getVolume(), 0.75)
+recordAudioState({ started: true, completed: false, duration: 1.5, error: '' })
+const diag = getAudioDiagnostics()
+assert.equal(diag.playbackStarted, true)
+assert.equal(diag.volume, 0.75)
+console.log('Spatial controls, pointController, debug hook and audio diagnostics OK')
 const manifest = JSON.parse(read('dist/manifest.webmanifest'))
 for (const icon of manifest.icons) {
   const x = read('dist/' + icon.src)

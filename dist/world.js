@@ -72,7 +72,19 @@ export function init(notify) {
     dirty = true,
     drag,
     zoom = 1,
-    still = false
+    still = false,
+    avatarSpeaking = false,
+    fpsSmooth = 0,
+    frameTimeMs = 0
+  const xrDiag = {
+    triggerCount: 0,
+    lastRayDir: [0, 0, -1],
+    intersectedObject: 'none',
+    targetLabel: 'none',
+    distance: null,
+    lastSelected: 'none',
+    lastError: '',
+  }
   const xr = renderer.xr,
     panel = new Panel(rig, fire),
     hands = []
@@ -190,26 +202,31 @@ export function init(notify) {
     canvas.dataset.room = item.id
   }
   function intersect(c) {
+    rig.updateMatrixWorld(true)
     c.updateWorldMatrix(true, false)
-    panel.surface.updateWorldMatrix(true, false)
-    const origin = new T.Vector3().setFromMatrixPosition(c.matrixWorld)
-    return panel.point(origin, new T.Vector3(0, 0, -1).transformDirection(c.matrixWorld))
+    return panel.pointController(c)
   }
+  const gripMat = new T.MeshStandardMaterial({ color: 0x504ad2, roughness: 0.45, metalness: 0.25 })
+  const rayDirTmp = new T.Vector3()
   for (let i = 0; i < 2; i++) {
     const hand = xr.getController(i)
-    rig.add(hand)
+    const grip = xr.getControllerGrip(i)
+    const gripMesh = new T.Mesh(new T.CylinderGeometry(0.016, 0.022, 0.095, 12), gripMat)
+    gripMesh.rotation.x = Math.PI / 2.6
+    grip.add(gripMesh)
+    rig.add(hand, grip)
     const line = new T.Line(
       new T.BufferGeometry().setFromPoints([new T.Vector3(), new T.Vector3(0, 0, -1)]),
       new T.LineBasicMaterial({
         color: 0x7068ff,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
         depthTest: false,
         depthWrite: false,
       }),
     )
     const dot = new T.Mesh(
-      new T.SphereGeometry(0.009, 12, 8),
+      new T.SphereGeometry(0.011, 12, 8),
       new T.MeshBasicMaterial({
         color: 0xff823d,
         depthTest: false,
@@ -221,38 +238,83 @@ export function init(notify) {
     dot.renderOrder = 102
     line.visible = dot.visible = false
     hand.add(line, dot)
-    const rec = { hand, line, dot, source: null }
+    const rec = { hand, grip, line, dot, source: null, selecting: false, pressedFn: null, lastFire: 0 }
     hands.push(rec)
-    hand.addEventListener('connected', (e) => (rec.source = e.data))
+    hand.addEventListener('connected', (e) => {
+      rec.source = e.data
+      line.visible = e.data?.targetRayMode !== 'gaze'
+      dirty = true
+    })
     hand.addEventListener('disconnected', () => {
       rec.source = null
+      rec.selecting = false
+      rec.pressedFn = null
       line.visible = dot.visible = false
     })
     hand.addEventListener('squeezestart', () => panel.recenter(camera))
-    hand.addEventListener('select', () => {
-      if (!xr.isPresenting || !hand.visible || !rec.source) return
+    hand.addEventListener('selectstart', () => {
+      if (!xr.isPresenting || !rec.source) return
+      rec.selecting = true
       const hit = intersect(hand)
-      if (hit?.id) fire(hit.id)
+      rec.pressedFn = hit?.id || null
+      try {
+        rec.source.gamepad?.hapticActuators?.[0]?.pulse(0.25, 35)
+      } catch {}
+    })
+    hand.addEventListener('selectend', () => {
+      rec.selecting = false
+      rec.pressedFn = null
+    })
+    hand.addEventListener('select', () => {
+      if (!xr.isPresenting || !rec.source) return
+      const now = performance.now()
+      if (now - rec.lastFire < 180) return
+      rec.lastFire = now
+      xrDiag.triggerCount++
+      const hit = intersect(hand)
+      if (hit?.id) {
+        xrDiag.lastSelected = hit.label || 'control'
+        fire(hit.id)
+      } else {
+        xrDiag.lastError = 'Trigger pressed with no panel target hit.'
+      }
     })
   }
   function updatePointers() {
+    rig.updateMatrixWorld(true)
     const ids = []
-    for (const { hand, line, dot, source } of hands) {
-      if (!source || !hand.visible) {
+    const pressedIds = []
+    let anyHit = null
+    for (const rec of hands) {
+      const { hand, line, dot, source } = rec
+      if (!source) {
         dot.visible = line.visible = false
         continue
       }
       const hit = intersect(hand)
+      rayDirTmp.set(0, 0, -1).transformDirection(hand.matrixWorld).normalize()
+      xrDiag.lastRayDir = [+rayDirTmp.x.toFixed(2), +rayDirTmp.y.toFixed(2), +rayDirTmp.z.toFixed(2)]
       line.visible = source.targetRayMode !== 'gaze'
       line.scale.z = hit?.distance || 1.8
       dot.visible = !!hit
       if (hit) {
+        anyHit = hit
         dot.position.z = -hit.distance + 0.006
         dot.material.color.set(hit.id ? 0xfb732e : 0x147966)
       }
       if (hit?.id) ids.push(hit.id)
+      if (rec.selecting && rec.pressedFn) pressedIds.push(rec.pressedFn)
     }
-    panel.highlight(ids)
+    if (anyHit) {
+      xrDiag.intersectedObject = 'ConSpeeXRPanel'
+      xrDiag.targetLabel = anyHit.label || 'panel-bg'
+      xrDiag.distance = +anyHit.distance.toFixed(2)
+    } else {
+      xrDiag.intersectedObject = 'none'
+      xrDiag.targetLabel = 'none'
+      xrDiag.distance = null
+    }
+    panel.highlight(ids, pressedIds)
   }
   const fwd = new T.Vector3(),
     side = new T.Vector3(),
@@ -289,8 +351,17 @@ export function init(notify) {
     rig.position.x = Math.max(-4.5, Math.min(4.5, rig.position.x))
     rig.position.z = Math.max(-4.5, Math.min(4.5, rig.position.z))
   }
+  let prevLoopT = 0
   renderer.setAnimationLoop((t, frame) => {
     if (!xr.isPresenting && (!desired || !canvas.isConnected || document.hidden)) return
+    if (prevLoopT) {
+      const dt = t - prevLoopT
+      if (dt > 0 && dt < 500) {
+        frameTimeMs = +dt.toFixed(1)
+        fpsSmooth = fpsSmooth ? fpsSmooth * 0.9 + (1000 / dt) * 0.1 : 1000 / dt
+      }
+    }
+    prevLoopT = t
     if (xr.isPresenting && frame) {
       if (firstPose) {
         const pose = frame.getViewerPose(xr.getReferenceSpace())
@@ -301,6 +372,7 @@ export function init(notify) {
           // Normalize any initial local-space offset to the chosen seat.
           localOffset = position.y
           rig.position.set(-position.x, meta.eye - localOffset, -position.z)
+          rig.updateMatrixWorld(true)
           panel.recenter(camera)
           firstPose = false
         }
@@ -313,9 +385,13 @@ export function init(notify) {
       for (const o of listeners) {
         if (!o.node.visible || !o.head) continue
         const phase = t * 0.00065 + o.node.userData.order * 2.4
+        const speakPulse = avatarSpeaking && o.node.userData.order === 1 ? 0.055 * Math.sin(t * 0.018) : 0
         o.head.rotation.y = o.y + 0.027 * Math.sin(phase)
         o.head.rotation.x =
-          o.x + 0.017 * Math.sin(phase * 1.5) + 0.046 * Math.pow(Math.max(0, Math.sin(phase * 0.74)), 18)
+          o.x +
+          0.017 * Math.sin(phase * 1.5) +
+          0.046 * Math.pow(Math.max(0, Math.sin(phase * 0.74)), 18) +
+          speakPulse
         dirty = true
       }
     }
@@ -408,7 +484,24 @@ export function init(notify) {
     enter,
     room,
     active: () => xr.isPresenting,
-    show: (v, tap, say, home, rec, busy) => panel.update(v, tap, say, home, rec, busy, !!desired),
+    show: (v, tap, say, home, rec, busy, onDebug) => {
+      panel.onDebug = onDebug
+      panel.update(v, tap, say, home, rec, busy, !!desired)
+    },
+    setSpeaking: (flag) => {
+      avatarSpeaking = Boolean(flag)
+      dirty = true
+    },
+    diagnostics: () => ({
+      xrActive: xr.isPresenting,
+      inputSources: hands.filter((h) => h.source).map((h) => h.source.handedness || 'unknown'),
+      leftConnected: hands.some((h) => h.source?.handedness === 'left'),
+      rightConnected: hands.some((h) => h.source?.handedness === 'right'),
+      ...xrDiag,
+      fps: Math.round(fpsSmooth),
+      frameTimeMs,
+      activeScene: desired?.id || 'none',
+    }),
     time: (t) => panel.time(t),
     notice: (s) => panel.notice(s),
   }

@@ -2,7 +2,7 @@ import paths from './symbols.js'
 import { activityPhotos } from './photos.js'
 import { topicOf } from './questions.js'
 import { reportHtml, sessionCsv } from './report.js'
-import { Take, warm, dispose, play, silence } from './audio.js'
+import { Take, warm, dispose, play, silence, unlockAudio, setVolume, getVolume, getAudioDiagnostics, recordAudioState, playTestTone } from './audio.js'
 import {
   clearAllIdb,
   clearPendingSync,
@@ -313,10 +313,13 @@ async function signOut() {
 function quiet() {
   readId++
   if (voice) {
-    speechSynthesis.cancel()
+    try {
+      speechSynthesis.cancel()
+    } catch {}
     voice = null
   }
   silence()
+  world?.setSpeaking?.(false)
   document.querySelectorAll('.speaking').forEach((b) => b.classList.remove('speaking'))
 }
 function read(text, el, automatic = false) {
@@ -324,35 +327,64 @@ function read(text, el, automatic = false) {
   const was = voice
   quiet()
   if (was && !automatic && was.text === text) return
+  unlockAudio().catch(() => {})
   if (!window.speechSynthesis) {
-    if (!automatic) notify('Read aloud is unavailable in this browser. Try a browser with an English voice.')
+    const msg = 'Read aloud is unavailable in this browser.'
+    console.warn('[ConSpee Audio]', msg)
+    recordAudioState({ started: false, error: msg })
+    if (!automatic) notify(msg + ' Try a browser with speech synthesis.')
     return
   }
-  const list = speechSynthesis.getVoices(),
-    local =
+  const list = speechSynthesis.getVoices() || [],
+    selected =
       list.find((x) => x.localService && /^en-IN/i.test(x.lang)) ||
       list.find((x) => x.localService && /^en/i.test(x.lang)) ||
-      list.find((x) => /^en/i.test(x.lang))
-  if (list.length && !local) {
-    if (!automatic) notify('Install an English voice on your device to hear the instructions.')
-    return
-  }
+      list.find((x) => /^en/i.test(x.lang)) ||
+      list.find((x) => x.default) ||
+      list[0]
   const u = new SpeechSynthesisUtterance(text),
     id = readId
-  u.lang = local?.lang || 'en-IN'
-  if (local) u.voice = local
+  u.lang = selected?.lang || 'en-US'
+  if (selected) u.voice = selected
   u.rate = 0.88
+  u.volume = getVolume()
   voice = u
   el?.classList.add('speaking')
-  u.onend = u.onerror = (e) => {
+  world?.setSpeaking?.(true)
+  recordAudioState({ started: true, completed: false, error: '' })
+  u.onstart = () => {
+    if (readId !== id) return
+    world?.setSpeaking?.(true)
+    recordAudioState({ started: true, error: '' })
+  }
+  u.onend = () => {
     if (readId !== id) return
     voice = null
     el?.classList.remove('speaking')
-    if (e.error && !automatic && e.error !== 'interrupted' && e.error !== 'canceled') {
-      notify('No voice was available. Check speech settings on this device.')
+    world?.setSpeaking?.(false)
+    recordAudioState({ completed: true, error: '' })
+  }
+  u.onerror = (e) => {
+    if (readId !== id) return
+    voice = null
+    el?.classList.remove('speaking')
+    world?.setSpeaking?.(false)
+    if (e.error && e.error !== 'interrupted' && e.error !== 'canceled') {
+      const errMsg = `Speech synthesis error: ${e.error}`
+      console.error('[ConSpee Audio]', errMsg, e)
+      recordAudioState({ completed: false, error: errMsg })
+      if (!automatic) notify('No voice was available. Tap Enable Audio or check headset volume.')
     }
   }
-  speechSynthesis.speak(u)
+  try {
+    speechSynthesis.speak(u)
+  } catch (err) {
+    const errMsg = err?.message || 'speechSynthesis.speak failed'
+    console.error('[ConSpee Audio]', errMsg, err)
+    world?.setSpeaking?.(false)
+    recordAudioState({ started: false, completed: false, error: errMsg })
+    if (!automatic) notify('Could not start speech playback. Tap Enable Audio and retry.')
+  }
 }
 function say(automatic = false) {
   read(
@@ -363,6 +395,7 @@ function say(automatic = false) {
 }
 function tap(a, i) {
   if (!a) return
+  unlockAudio().catch(() => {})
   if (!a.kind.includes('listen')) quiet()
   a.run(i)
 }
@@ -524,7 +557,7 @@ function render(focus = false) {
   }
   if (world) {
     world.room(['session', 'solo'].includes(page) ? room : null, people)
-    world.show(view, tap, say, home, recording, busy)
+    world.show(view, tap, say, home, recording, busy, () => go('xrDebug'))
   }
   if (focus && !busy && !recording && !['vr'].includes(page)) {
     if (d.auto) {
@@ -918,11 +951,41 @@ function recorder() {
     ? 'Drag to look around. Speak when you’re ready.'
     : 'Answer the question or talk about anything you like for 3 to 60 seconds. Only you can hear your recording.'
   let controls
+  const xrActive = !!world?.active()
+  const audioDiag = getAudioDiagnostics()
+  const vrAudioControls = xrActive
+    ? [
+        ...(audioDiag.contextState !== 'running'
+          ? [
+              button('Enable Audio', 'Volume2', async () => {
+                const st = await unlockAudio()
+                read(prompt, $('.listen'), false)
+                notify('Audio ' + st)
+                render(false)
+              }),
+            ]
+          : []),
+        button('Repeat Question', 'Volume2', () => {
+          unlockAudio().catch(() => {})
+          read(prompt, $('.listen'), false)
+        }),
+        button('Stop Audio', 'VolumeX', () => quiet()),
+        button('Vol −', 'Minus', () => {
+          setVolume(getVolume() - 0.15)
+          notify('Volume ' + Math.round(getVolume() * 100) + '%')
+        }),
+        button('Vol +', 'Plus', () => {
+          setVolume(getVolume() + 0.15)
+          notify('Volume ' + Math.round(getVolume() * 100) + '%')
+        }),
+      ]
+    : []
   if (recording) controls = [next('Finish', finish, 'Square'), button('Cancel', 'X', cancelTake)]
   else if (busy) controls = [button('Cancel', 'X', cancelTake)]
   else
     controls = [
       next('Start recording', record, 'Mic'),
+      ...vrAudioControls,
       button('New question', 'RefreshCw', () => {
         turn++
         if (inRoom) begin()
@@ -1516,8 +1579,18 @@ function screen() {
         html: '<div id="viewport" aria-label="3D room"><div id="sceneStatus" role="status">Opening room…</div></div>',
         over: 'Microphone off',
         desc: 'Say your answer out loud or think it through. No recording or speech score is needed.',
+        speech: prompt,
         options: [
           next('I’ve finished', to('comfort'), 'Check'),
+          ...(world?.active()
+            ? [
+                button('Repeat Question', 'Volume2', () => {
+                  unlockAudio().catch(() => {})
+                  read(prompt, $('.listen'), false)
+                }),
+                button('Stop Audio', 'VolumeX', () => quiet()),
+              ]
+            : []),
           button('Back to room', 'Glasses', toActivity),
           button('Take a break', 'Pause', home),
         ],
@@ -1713,6 +1786,8 @@ function screen() {
       return authScreen()
     case 'xrKey':
       return xrKeyScreen()
+    case 'xrDebug':
+      return xrDebugScreen()
     case 'report':
       return reportScreen()
     case 'personalization':
@@ -2004,6 +2079,51 @@ function xrKeyScreen() {
   }
 }
 
+function xrDebugScreen() {
+  const xd = world?.diagnostics?.() || {}
+  const ad = getAudioDiagnostics()
+  const ttsVoices = window.speechSynthesis ? speechSynthesis.getVoices().length : 0
+  const lines = [
+    `WebXR: active=${!!xd.xrActive} inputs=${xd.inputSources ?? 0} L=${!!xd.leftConnected} R=${!!xd.rightConnected} triggers=${xd.triggerCount ?? 0}`,
+    `Ray: dir=${xd.lastRayDir || 'none'} hit=${xd.intersectedObject || 'none'} target=${xd.targetLabel || 'none'} dist=${xd.distance ?? '-'} last=${xd.lastSelected || 'none'}`,
+    `Audio: ctx=${ad.contextState} voices=${ttsVoices} q=${prompt ? 'yes' : 'no'} started=${ad.playbackStarted} done=${ad.playbackCompleted} vol=${Math.round(ad.volume * 100)}%`,
+    `Perf: fps=${xd.fps ?? 0} frame=${xd.frameTimeMs ?? 0}ms scene=${xd.activeScene || page} err=${ad.lastError || xd.lastError || 'none'}`,
+  ]
+  return {
+    title: 'XR Diagnostics',
+    over: 'Meta Quest Debug Panel',
+    desc: lines.join(' | '),
+    html: `<div class="reportCard"><pre style="white-space:pre-wrap;font-size:13px;line-height:1.5">${esc(lines.join('\n'))}</pre></div>`,
+    back: home,
+    options: [
+      button('Enable Audio', 'Volume2', async () => {
+        const st = await unlockAudio()
+        notify('AudioContext: ' + st)
+        render(false)
+      }),
+      button('Play Test Tone', 'Play', async () => {
+        const ok = await playTestTone()
+        notify(ok ? 'Played 440Hz test tone' : 'Test tone failed: ' + (getAudioDiagnostics().lastError || 'blocked'))
+        render(false)
+      }),
+      button('Test TTS', 'Volume2', () => {
+        read('ConSpee audio check. Can you hear this question clearly?', $('.listen'), false)
+        render(false)
+      }),
+      button('Vol −', 'Minus', () => {
+        setVolume(getVolume() - 0.15)
+        render(false)
+      }),
+      button('Vol +', 'Plus', () => {
+        setVolume(getVolume() + 0.15)
+        render(false)
+      }),
+      button('Refresh', 'RefreshCw', () => render(false)),
+      button('Back', 'ArrowLeft', home),
+    ],
+  }
+}
+
 function vrScreen() {
   const back = () => {
     const p = state.return || 'home'
@@ -2035,6 +2155,7 @@ function vrScreen() {
           next(
             world ? 'Enter VR' : 'Prepare VR',
             async () => {
+              unlockAudio().catch(() => {})
               try {
                 if (!world) {
                   await getWorld()

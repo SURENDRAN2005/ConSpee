@@ -21,8 +21,15 @@ export class Panel {
     this.tex.minFilter = T.LinearFilter
     this.surface = new T.Mesh(
       new T.PlaneGeometry(1.66, (1.66 * H) / W),
-      new T.MeshBasicMaterial({ map: this.tex, transparent: true, depthTest: false, depthWrite: false }),
+      new T.MeshBasicMaterial({
+        map: this.tex,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        side: T.DoubleSide,
+      }),
     )
+    this.surface.name = 'ConSpeeXRPanel'
     this.anchor.add(this.surface)
     this.surface.renderOrder = 80
     this.ray = new T.Raycaster()
@@ -34,6 +41,7 @@ export class Panel {
       return photo
     })
     this.hover = []
+    this.pressed = []
     this.start = 0
     this.timeText = ''
     this.msg = ''
@@ -43,23 +51,50 @@ export class Panel {
     this.anchor.position.copy(camera.position)
     const a = new T.Euler().setFromQuaternion(camera.quaternion, 'YXZ')
     this.anchor.rotation.set(0, a.y, 0)
+    this.anchor.updateMatrixWorld(true)
   }
   point(origin, dir) {
+    this.surface.updateWorldMatrix(true, true)
     this.ray.set(origin, dir)
     const p = this.ray.intersectObject(this.surface, false)[0]
     if (!p) return null
     const x = p.uv.x * W,
       y = (1 - p.uv.y) * H
+    const hitBox = this.boxes.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)
     return {
-      id: this.boxes.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)?.fn,
+      id: hitBox && !hitBox.disabled ? hitBox.fn : undefined,
+      label: hitBox?.label || '',
       distance: p.distance,
+      point: p.point,
     }
   }
-  highlight(ids) {
+  pointController(controller) {
+    if (typeof this.ray.setFromXRController === 'function') {
+      this.surface.updateWorldMatrix(true, true)
+      this.ray.setFromXRController(controller)
+      const p = this.ray.intersectObject(this.surface, false)[0]
+      if (!p) return null
+      const x = p.uv.x * W,
+        y = (1 - p.uv.y) * H
+      const hitBox = this.boxes.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)
+      return {
+        id: hitBox && !hitBox.disabled ? hitBox.fn : undefined,
+        label: hitBox?.label || '',
+        distance: p.distance,
+        point: p.point,
+      }
+    }
+    const origin = new T.Vector3().setFromMatrixPosition(controller.matrixWorld)
+    const dir = new T.Vector3(0, 0, -1).transformDirection(controller.matrixWorld).normalize()
+    return this.point(origin, dir)
+  }
+  highlight(ids, pressedIds = this.pressed) {
     if (!this.anchor.visible) return
     const hit = this.boxes.map((b, i) => (ids.includes(b.fn) ? i : -1)).filter((x) => x >= 0)
-    if (String(this.hover) !== String(hit)) {
+    const press = this.boxes.map((b, i) => (pressedIds.includes(b.fn) ? i : -1)).filter((x) => x >= 0)
+    if (String(this.hover) !== String(hit) || String(this.pressed) !== String(press)) {
       this.hover = hit
+      this.pressed = press
       this.draw()
     }
   }
@@ -78,9 +113,9 @@ export class Panel {
       this.draw()
     }, 3600)
   }
-  update(v, tap, say, home, rec, busy, inRoom) {
+  update(v, tap, say, home, rec, busy, inRoom, onDebug = this.onDebug) {
     if (this.v?.title !== v.title) this.start = 0
-    Object.assign(this, { v, tap, say, home, rec, busy, inRoom })
+    Object.assign(this, { v, tap, say, home, rec, busy, inRoom, onDebug })
     if (!rec) this.timeText = ''
     this.surface.scale.setScalar(inRoom ? 0.72 : 1)
     this.surface.position.set(inRoom ? -0.92 : 0, inRoom ? -0.18 : -0.055, inRoom ? -1.08 : -1.43)
@@ -118,18 +153,31 @@ export class Panel {
     return lines
   }
   button(x, y, w, h, label, fn, style = '', detail = '', photoIndex = -1) {
-    const hit = this.hover.includes(this.boxes.length),
+    const idx = this.boxes.length
+    const hit = this.hover.includes(idx),
+      down = this.pressed.includes(idx),
+      disabled = style.includes('disabled'),
       primary = style.includes('primary') || style.includes('sel')
-    this.boxes.push({ x, y, w, h, fn })
+    this.boxes.push({ x, y, w, h, fn, label, disabled })
     this.rect(
       x,
       y,
       w,
       h,
       26,
-      hit ? '#ffccb6' : primary ? accent : style === 'danger' ? '#ffdbd7' : '#fff',
+      disabled
+        ? '#e5e8f6'
+        : down
+          ? '#f5b69e'
+          : hit
+            ? '#ffccb6'
+            : primary
+              ? accent
+              : style === 'danger'
+                ? '#ffdbd7'
+                : '#fff',
     )
-    const color = primary && !hit ? 'white' : ink
+    const color = disabled ? '#7f88ad' : primary && !hit && !down ? 'white' : ink
     const photo = this.photos[photoIndex]
     const size = h - 20
     const thumbWidth = Math.round(size * 1.4)
@@ -170,7 +218,10 @@ export class Panel {
       800,
       610,
     )
-    if (!this.rec && !this.busy) this.button(1047, 30, 155, 88, 'Listen', this.say)
+    if (!this.rec && !this.busy) {
+      if (this.onDebug) this.button(892, 30, 140, 88, 'Debug', this.onDebug)
+      this.button(1047, 30, 155, 88, 'Listen', this.say)
+    }
     this.button(1216, 30, 186, 88, 'Exit VR', this.onExit)
     let y = 177
     const lines = this.lines(v.title, 52, W - 114)

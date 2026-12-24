@@ -146,29 +146,150 @@ export class Take {
     return analyse(this.samples, rows)
   }
 }
-let player
+let sharedCtx = null,
+  sharedGain = null,
+  outputVolume = 1.0,
+  player = null,
+  lastAudioError = '',
+  lastBufferDuration = 0,
+  playbackStarted = false,
+  playbackCompleted = false
+
+export function getAudioContext() {
+  if (typeof window === 'undefined') return null
+  const Ctx = window.AudioContext || window.webkitAudioContext
+  if (!Ctx) {
+    lastAudioError = 'Web Audio API unavailable in this browser.'
+    return null
+  }
+  if (!sharedCtx || sharedCtx.state === 'closed') {
+    sharedCtx = new Ctx()
+    sharedGain = sharedCtx.createGain()
+    sharedGain.gain.value = outputVolume
+    sharedGain.connect(sharedCtx.destination)
+  }
+  return sharedCtx
+}
+
+export async function unlockAudio() {
+  const ctx = getAudioContext()
+  if (!ctx) return false
+  try {
+    if (ctx.state === 'suspended') await ctx.resume()
+    lastAudioError = ''
+    return ctx.state === 'running'
+  } catch (err) {
+    lastAudioError = err?.message || 'AudioContext resume blocked.'
+    return false
+  }
+}
+
+export function setVolume(v) {
+  outputVolume = Math.max(0, Math.min(1, Number(v) || 0))
+  if (sharedGain && sharedCtx) {
+    sharedGain.gain.setValueAtTime(outputVolume, sharedCtx.currentTime)
+  }
+  return outputVolume
+}
+
+export function getVolume() {
+  return outputVolume
+}
+
+export function getAudioDiagnostics() {
+  return {
+    contextState: sharedCtx ? sharedCtx.state : 'uninitialized',
+    sampleRate: sharedCtx ? sharedCtx.sampleRate : 0,
+    volume: outputVolume,
+    bufferDuration: lastBufferDuration,
+    playbackStarted,
+    playbackCompleted,
+    lastError: lastAudioError,
+  }
+}
+
+export function recordAudioState(patch = {}) {
+  if ('started' in patch) playbackStarted = Boolean(patch.started)
+  if ('completed' in patch) playbackCompleted = Boolean(patch.completed)
+  if ('duration' in patch) lastBufferDuration = Number(patch.duration) || 0
+  if ('error' in patch) lastAudioError = String(patch.error || '')
+}
+
+export async function playTestTone() {
+  const ok = await unlockAudio()
+  const ctx = getAudioContext()
+  if (!ok || !ctx || !sharedGain) return false
+  try {
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    const env = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(440, now)
+    osc.frequency.exponentialRampToValueAtTime(660, now + 0.18)
+    env.gain.setValueAtTime(0.001, now)
+    env.gain.exponentialRampToValueAtTime(0.22, now + 0.03)
+    env.gain.exponentialRampToValueAtTime(0.001, now + 0.28)
+    osc.connect(env)
+    env.connect(sharedGain)
+    playbackStarted = true
+    playbackCompleted = false
+    lastBufferDuration = 0.28
+    osc.onended = () => {
+      playbackCompleted = true
+      osc.disconnect()
+      env.disconnect()
+    }
+    osc.start(now)
+    osc.stop(now + 0.3)
+    return true
+  } catch (err) {
+    lastAudioError = err?.message || 'Test tone failed.'
+    return false
+  }
+}
+
 export function silence() {
   if (player) {
     player.onended = null
     try {
       player.stop()
+      player.disconnect()
     } catch {}
-    player.context.close().catch(() => {})
     player = null
   }
 }
+
 export function play(pcm, end) {
   silence()
-  const ctx = new AudioContext(),
-    a = ctx.createBuffer(1, pcm.length, 16000)
-  a.copyToChannel(pcm, 0)
-  player = ctx.createBufferSource()
-  player.buffer = a
-  player.connect(ctx.destination)
-  player.onended = () => {
-    silence()
-    end()
+  const ctx = getAudioContext()
+  if (!ctx || !sharedGain) {
+    end?.()
+    return
   }
-  ctx.resume()
-  player.start()
+  try {
+    const a = ctx.createBuffer(1, pcm.length, 16000)
+    a.copyToChannel(pcm, 0)
+    player = ctx.createBufferSource()
+    player.buffer = a
+    player.connect(sharedGain)
+    lastBufferDuration = +(pcm.length / 16000).toFixed(2)
+    playbackStarted = true
+    playbackCompleted = false
+    lastAudioError = ''
+    player.onended = () => {
+      silence()
+      playbackCompleted = true
+      end?.()
+    }
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch((err) => {
+        lastAudioError = err?.message || 'AudioContext suspended.'
+      })
+    }
+    player.start()
+  } catch (err) {
+    lastAudioError = err?.message || 'Audio playback failed.'
+    silence()
+    end?.()
+  }
 }

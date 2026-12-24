@@ -2,6 +2,7 @@ import { software } from './software.js'
 import * as T from './vendor/three.module.min.js'
 import { GLTFLoader } from './vendor/loaders/GLTFLoader.js'
 import { Panel } from './panel.js'
+import { createHandRig, updateTouchState, SCROLL_DRAG_STEP } from './hands.js'
 const rad = Math.PI / 180
 const clamp = T.MathUtils.clamp
 const loader = new GLTFLoader()
@@ -211,6 +212,9 @@ export function init(notify) {
   for (let i = 0; i < 2; i++) {
     const hand = xr.getController(i)
     const grip = xr.getControllerGrip(i)
+    const xrHand = typeof xr.getHand === 'function' ? xr.getHand(i) : null
+    const handRig = createHandRig(rig)
+    if (xrHand) rig.add(xrHand)
     const gripMesh = new T.Mesh(new T.CylinderGeometry(0.016, 0.022, 0.095, 12), gripMat)
     gripMesh.rotation.x = Math.PI / 2.6
     grip.add(gripMesh)
@@ -238,22 +242,43 @@ export function init(notify) {
     dot.renderOrder = 102
     line.visible = dot.visible = false
     hand.add(line, dot)
-    const rec = { hand, grip, line, dot, source: null, selecting: false, pressedFn: null, lastFire: 0 }
+    const rec = {
+      hand,
+      grip,
+      xrHand,
+      handRig,
+      line,
+      dot,
+      source: null,
+      inputMode: 'none',
+      selecting: false,
+      pressedFn: null,
+      lastFire: 0,
+      dragStartY: null,
+      dragScrolled: false,
+    }
     hands.push(rec)
     hand.addEventListener('connected', (e) => {
       rec.source = e.data
+      const isHand = Boolean(e.data?.hand)
+      rec.inputMode = isHand ? 'hand' : 'controller'
+      grip.visible = !isHand
       line.visible = e.data?.targetRayMode !== 'gaze'
       dirty = true
     })
     hand.addEventListener('disconnected', () => {
       rec.source = null
+      rec.inputMode = 'none'
       rec.selecting = false
       rec.pressedFn = null
+      rec.dragStartY = null
+      rec.dragScrolled = false
+      handRig.hide()
       line.visible = dot.visible = false
     })
     hand.addEventListener('squeezestart', () => panel.recenter(camera))
     hand.addEventListener('selectstart', () => {
-      if (!xr.isPresenting || !rec.source) return
+      if (!xr.isPresenting || !rec.source || rec.inputMode === 'hand') return
       rec.selecting = true
       const hit = intersect(hand)
       rec.pressedFn = hit?.id || null
@@ -262,11 +287,12 @@ export function init(notify) {
       } catch {}
     })
     hand.addEventListener('selectend', () => {
+      if (rec.inputMode === 'hand') return
       rec.selecting = false
       rec.pressedFn = null
     })
     hand.addEventListener('select', () => {
-      if (!xr.isPresenting || !rec.source) return
+      if (!xr.isPresenting || !rec.source || rec.inputMode === 'hand') return
       const now = performance.now()
       if (now - rec.lastFire < 180) return
       rec.lastFire = now
@@ -280,17 +306,97 @@ export function init(notify) {
       }
     })
   }
-  function updatePointers() {
+  function updatePointers(nowMs = performance.now()) {
     rig.updateMatrixWorld(true)
     const ids = []
     const pressedIds = []
     let anyHit = null
     for (const rec of hands) {
-      const { hand, line, dot, source } = rec
+      const { hand, grip, xrHand, handRig, line, dot, source } = rec
       if (!source) {
+        handRig.hide()
         dot.visible = line.visible = false
         continue
       }
+      // Automatic switching between WebXR hand tracking and VR controllers
+      const handRes = xrHand && source.hand ? handRig.update(xrHand, camera, nowMs) : { tracked: false }
+      if (handRes.tracked) {
+        rec.inputMode = 'hand'
+        grip.visible = false
+        const touchHit = panel.pointWorld(handRes.indexWorld, 0.065)
+        const touch = updateTouchState(handRes.touchState, touchHit?.signedDistance ?? null, nowMs)
+        const rayHit = touchHit ? null : intersect(hand)
+        const hit = touchHit || rayHit
+
+        // Far ray visible when not directly touching the panel
+        line.visible = !touchHit && source.targetRayMode !== 'gaze'
+        line.scale.z = rayHit?.distance || 1.8
+        dot.visible = !!hit
+        if (hit) {
+          anyHit = hit
+          if (rayHit) {
+            dot.position.z = -rayHit.distance + 0.006
+          } else {
+            dot.position.set(0, 0, -0.02)
+          }
+          const activeColor = handRes.pinch.pinching || touch.touching ? 0xfb732e : hit.id ? 0x8db9f0 : 0x147966
+          dot.material.color.set(activeColor)
+          dot.scale.setScalar(handRes.pinch.pinching || touch.touching ? 1.3 : 1.0)
+        }
+        if (hit?.id) ids.push(hit.id)
+
+        // Direct fingertip touch selection
+        if (touch.justTouched && touchHit?.id) {
+          if (nowMs - rec.lastFire >= 220) {
+            rec.lastFire = nowMs
+            rec.selecting = true
+            rec.pressedFn = touchHit.id
+            xrDiag.triggerCount++
+            xrDiag.lastSelected = touchHit.label || 'touch-control'
+            fire(touchHit.id)
+          }
+        } else if (touch.justReleased && !handRes.pinch.pinching) {
+          rec.selecting = false
+          rec.pressedFn = null
+        }
+
+        // Thumb-index pinch selection & drag-scrolling on paginated panels
+        if (handRes.pinch.justStarted) {
+          rec.dragStartY = handRes.indexWorld.y
+          rec.dragScrolled = false
+          rec.selecting = true
+          rec.pressedFn = hit?.id || null
+        } else if (handRes.pinch.pinching && rec.dragStartY != null) {
+          const dy = handRes.indexWorld.y - rec.dragStartY
+          if (Math.abs(dy) >= SCROLL_DRAG_STEP) {
+            if (panel.pageBy(dy > 0 ? 1 : -1)) {
+              rec.dragStartY = handRes.indexWorld.y
+              rec.dragScrolled = true
+              rec.pressedFn = null
+            }
+          }
+        } else if (handRes.pinch.justEnded) {
+          if (!rec.dragScrolled && rec.pressedFn && nowMs - rec.lastFire >= 220) {
+            rec.lastFire = nowMs
+            xrDiag.triggerCount++
+            xrDiag.lastSelected = hit?.label || 'pinch-control'
+            fire(rec.pressedFn)
+          }
+          rec.selecting = false
+          rec.pressedFn = null
+          rec.dragStartY = null
+          rec.dragScrolled = false
+        }
+
+        if (rec.selecting && rec.pressedFn) pressedIds.push(rec.pressedFn)
+        continue
+      }
+
+      // Controller fallback
+      rec.inputMode = 'controller'
+      handRig.hide()
+      grip.visible = true
+      dot.scale.setScalar(1.0)
       const hit = intersect(hand)
       rayDirTmp.set(0, 0, -1).transformDirection(hand.matrixWorld).normalize()
       xrDiag.lastRayDir = [+rayDirTmp.x.toFixed(2), +rayDirTmp.y.toFixed(2), +rayDirTmp.z.toFixed(2)]
@@ -378,7 +484,7 @@ export function init(notify) {
         }
       }
       moveRig(t)
-      updatePointers()
+      updatePointers(t)
     }
     if (!still && !reduceMotion.matches && t - lastMove > 60) {
       lastMove = t
@@ -410,7 +516,10 @@ export function init(notify) {
   xr.addEventListener('sessionend', () => {
     panel.anchor.visible = false
     document.body.dataset.immersive = 'false'
-    hands.forEach((r) => (r.dot.visible = r.line.visible = false))
+    hands.forEach((r) => {
+      r.handRig?.hide()
+      r.dot.visible = r.line.visible = false
+    })
     localOffset = 0
     lastFrame = 0
     rig.rotation.y = 0

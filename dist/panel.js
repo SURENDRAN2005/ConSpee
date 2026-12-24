@@ -88,6 +88,39 @@ export class Panel {
     const dir = new T.Vector3(0, 0, -1).transformDirection(controller.matrixWorld).normalize()
     return this.point(origin, dir)
   }
+  pointWorld(worldPoint, maxDistance = 0.06) {
+    if (!this.anchor.visible || !worldPoint) return null
+    this.surface.updateWorldMatrix(true, true)
+    const local = this.surface.worldToLocal(worldPoint.clone())
+    const halfW = 1.66 / 2
+    const halfH = (1.66 * H) / W / 2
+    if (Math.abs(local.x) > halfW || Math.abs(local.y) > halfH) return null
+    const signedDistance = local.z * this.surface.scale.z
+    if (Math.abs(signedDistance) > maxDistance) return null
+    const u = local.x / (halfW * 2) + 0.5
+    const v = local.y / (halfH * 2) + 0.5
+    const x = u * W
+    const y = (1 - v) * H
+    const hitBox = this.boxes.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)
+    return {
+      id: hitBox && !hitBox.disabled ? hitBox.fn : undefined,
+      label: hitBox?.label || '',
+      distance: Math.abs(signedDistance),
+      signedDistance,
+      point: worldPoint.clone(),
+    }
+  }
+  pageBy(direction) {
+    if (!this.v || !this.anchor.visible) return false
+    const all = this.v.xrOptions || this.v.options || []
+    const limit = this.lastLimit || 6
+    if (all.length <= limit) return false
+    const next = Math.max(0, Math.min(all.length - 1, this.start + (direction > 0 ? limit : -limit)))
+    if (next === this.start) return false
+    this.start = next
+    this.draw()
+    return true
+  }
   highlight(ids, pressedIds = this.pressed) {
     if (!this.anchor.visible) return
     const hit = this.boxes.map((b, i) => (ids.includes(b.fn) ? i : -1)).filter((x) => x >= 0)
@@ -240,6 +273,7 @@ export class Panel {
     y += 16
     const all = v.xrOptions || v.options,
       limit = y > 454 ? 4 : 6
+    this.lastLimit = limit
     if (this.start >= all.length) this.start = 0
     const pages = all.length > limit
     const items = all.slice(this.start, this.start + limit)
